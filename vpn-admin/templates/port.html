@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}<div class="card"><h1>Port VPN</h1>
+<p class="m">Alamat klien VPN saat ini: <b>{{ su.vpn_host }}:{{ su.get('vpn_port', 10433) }}</b> (TCP dan UDP).</p>
+<form method="post" class="f" onsubmit="return confirm('Ubah port VPN? Semua sesi VPN aktif akan terputus.')"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<input name="port" type="number" min="1" max="65535" value="{{ su.get('vpn_port', 10433) }}" required style="width:140px"><button>Ubah port</button></form>
+</div>
+<div class="card"><h2>Yang terjadi saat tombol ditekan</h2>
+<ol class="m"><li>Klien SAML di Keycloak dibuat untuk port baru (alamat ACS dan entity ID ikut berubah), lalu yang lama dihapus.</li>
+<li>Container ocserv dibuat ulang dengan port baru. Config (ocserv.conf, sso.conf, sp-metadata.xml) dibuat ulang otomatis dari template, jadi <b>image tidak dibuild ulang</b>.</li>
+<li>Jika port baru gagal dipakai (misalnya sudah dipakai layanan lain), port dikembalikan ke yang lama.</li></ol>
+<p class="warn">Setelah berhasil: buka port baru TCP dan UDP di firewall dan NAT ke server ini, tutup port lama, dan ubah alamat di klien VPN. Sesi aktif terputus. Port 22, 80, 443, 8444, dan 18080 tidak bisa dipakai.</p></div>{% endblock %}

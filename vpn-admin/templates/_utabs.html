@@ -1,0 +1,1 @@
+{% macro utabs(active) %}<p class="pills"><a class="b{% if active=='users' %} on{% endif %}" href="{{ url_for('users') }}">User</a><a class="b{% if active=='groups' %} on{% endif %}" href="{{ url_for('groups') }}">Group</a><a class="b{% if active=='admins' %} on{% endif %}" href="{{ url_for('admins') }}">Admin</a></p>{% endmacro %}

@@ -1,0 +1,12 @@
+# JANGAN pernah di-commit: berisi rahasia dan data server
+.env
+pgdata/
+vpn-admin-data/
+ocserv-config/
+backup-*/
+*.tgz
+*.sql
+*.pem
+*.key
+__pycache__/
+*.pyc

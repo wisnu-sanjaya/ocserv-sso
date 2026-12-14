@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: kc-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=keycloak
+      - POSTGRES_USER=keycloak
+      - POSTGRES_PASSWORD=${KC_DB_PASSWORD}
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: keycloak
+    restart: unless-stopped
+    command: start
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - KC_DB=postgres
+      - KC_DB_URL=jdbc:postgresql://postgres:5432/keycloak
+      - KC_DB_USERNAME=keycloak
+      - KC_DB_PASSWORD=${KC_DB_PASSWORD}
+      - KC_HOSTNAME_STRICT=false
+      - KC_HTTP_ENABLED=true
+      - KC_PROXY_HEADERS=xforwarded
+      - KC_BOOTSTRAP_ADMIN_USERNAME=${KC_ADMIN_USER:-admin}
+      - KC_BOOTSTRAP_ADMIN_PASSWORD=${KC_ADMIN_PASSWORD}
+    ports:
+      # NPM kamu meneruskan sso.domain -> IP-SERVER:18080. Batasi dengan firewall ke IP NPM.
+      - "${KC_BIND:-0.0.0.0}:${KC_PORT:-18080}:8080"
+
+  vpn-admin:
+    # Default: dibuild lokal. Mode registry: isi VPN_ADMIN_IMAGE di .env (lihat update.sh)
+    image: ${VPN_ADMIN_IMAGE:-ocserv-sso-vpn-admin:local}
+    build: ./vpn-admin
+    container_name: vpn-admin
+    restart: unless-stopped
+    depends_on:
+      - keycloak
+    environment:
+      - SECRET_KEY=${ADMIN_SECRET_KEY}
+      - SETUP_TOKEN=${SETUP_TOKEN}
+      - KC_INTERNAL_URL=http://keycloak:8080
+      - KC_ADMIN_USER=${KC_ADMIN_USER:-admin}
+      - KC_ADMIN_PASSWORD=${KC_ADMIN_PASSWORD}
+      - KC_REALM=vpn
+      - OCSERV_CONTAINER=ocserv-saml
+      - OCSERV_CONFIG_DIR=/ocserv-config
+      - OCSERV_BUILD_DIR=/ocserv-build
+      - HOST_DIR=${HOST_DIR}
+      - DATA_DIR=/data
+    volumes:
+      - ./vpn-admin-data:/data
+      - ./ocserv-config:/ocserv-config
+      - ./ocserv-build:/ocserv-build:ro
+      # Sertifikat Let's Encrypt milik NPM (read-only), dipilih di wizard dan diperpanjang otomatis
+      - ${NPM_LE_DIR:-/opt/docker/npm/letsencrypt}:/npm-letsencrypt:ro
+      # PERINGATAN: akses docker.sock setara root di host. Dipakai untuk build/jalankan/restart ocserv dan occtl.
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      # NPM meneruskan domain GUI -> IP-SERVER:8444. Batasi dengan firewall ke IP NPM.
+      - "${ADMIN_BIND:-0.0.0.0}:${ADMIN_PORT:-8444}:8000"

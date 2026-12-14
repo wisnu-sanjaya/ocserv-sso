@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block body %}<div class="card"><h1>Backup setelan</h1>
+<p><a href="{{ url_for('backup_download') }}"><button type="button">Unduh setelan (JSON)</button></a></p>
+<form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="file" name="file" accept=".json" required> <button class="o">Pulihkan</button></form>
+<p class="m">Berisi split tunnel dan setelan ocserv. User tersimpan di Keycloak (pakai backup.sh).</p></div>{% endblock %}

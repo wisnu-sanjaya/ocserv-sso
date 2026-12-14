@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block body %}
+<div class="card"><h1 id="ttl">Setup: jalankan</h1>
+<div id="ctl"><p class="m">Langkah 2 dari 2. Pastikan NPM sudah meneruskan <b>{{ su.sso_domain }}</b> ke server port 18080 sebelum menekan tombol.</p>
+<form method="post" action="{{ url_for('setup_start') }}" class="f"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<button id="go">Jalankan setup</button>
+<label class="m"><input type="checkbox" name="rebuild" value="1"> build ulang image ocserv</label>
+<a href="{{ url_for('setup_config') }}"><button type="button" class="l">Ubah data</button></a></form></div>
+<p class="m" id="again" style="display:none">Setup sudah selesai. <a href="#" id="redo">Jalankan ulang atau ubah data</a></p></div>
+<div class="card"><table id="t"><tbody></tbody></table><p class="m" id="lg"></p><p id="res"></p></div>
+<script>
+function esc(x){return String(x).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+function tick(){fetch('{{ url_for("setup_status") }}').then(function(r){return r.json()}).then(function(j){
+ var h='';j.steps.forEach(function(s){var ic=s.status=='ok'?'✔':(s.status=='gagal'?'✘':'…');
+  h+='<tr><td>'+ic+'</td><td>'+esc(s.name)+'</td><td class="m">'+esc(s.msg)+'</td></tr>'});
+ document.querySelector('#t tbody').innerHTML=h;document.getElementById('lg').textContent=j.running?(j.log||''):'';
+ var b=document.getElementById('go');b.disabled=j.running;
+ var fin=(j.ok===true&&!j.running&&!window.redoOn);
+ document.getElementById('ctl').style.display=fin?'none':'';document.getElementById('again').style.display=fin?'':'none';
+ document.getElementById('ttl').textContent=fin?'Setup selesai':'Setup: jalankan';
+ if(j.ok===true)document.getElementById('res').innerHTML='<b>Selesai.</b> Buka <a href="{{ url_for("routes") }}">Mode Tunnel</a> / <a href="{{ url_for("users") }}">User</a>. Klien VPN konek ke <code>{{ su.vpn_host }}:{{ su.get("vpn_port",8443) }}</code>.';
+ else if(j.ok===false)document.getElementById('res').innerHTML='<b style="color:var(--r)">Ada langkah gagal.</b> Perbaiki penyebabnya, lalu jalankan lagi (aman diulang).';
+ if(j.running)setTimeout(tick,2000);}).catch(function(){setTimeout(tick,4000)})}
+document.getElementById('redo').onclick=function(e){e.preventDefault();window.redoOn=true;tick()};
+tick();
+{% if job.running %}{% endif %}
+</script>{% endblock %}

@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block body %}<div class="card"><h1>Blacklist IP</h1>
+<form method="post" class="f"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="add">
+<input name="ip" placeholder="IP atau CIDR" required style="width:200px"><input name="note" placeholder="Catatan (opsional)" maxlength="100" style="width:260px"><button>Blokir</button></form></div>
+<div class="card">{% if rows %}<div class="tw"><table class="nw"><tr><th>IP</th><th>Catatan</th><th>Sejak</th><th></th></tr>
+{% for b in rows %}<tr><td data-l="IP">{{ b.ip.replace('/32','') }}</td><td data-l="Catatan" class="wrap">{{ b.note }}</td><td data-l="Sejak"><span class="ts" data-ts="{{ b.ts }}"></span></td><td class="act">
+<form class="i" method="post"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="del"><input type="hidden" name="ip" value="{{ b.ip }}"><button class="l" onclick="return confirm('Hapus {{ b.ip }} dari blacklist?')">Hapus</button></form></td></tr>{% endfor %}</table></div>
+{% else %}<p class="m">Belum ada IP yang diblokir.</p>{% endif %}</div>
+<script>fmtAll(0);</script>{% endblock %}

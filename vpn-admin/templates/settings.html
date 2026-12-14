@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block body %}<div class="card"><h1>Pengaturan VPN Client</h1>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<p>DNS (pisah koma)<br><input name="dns" value="{{ st.dns }}" style="width:100%"></p>
+<p>Default domain<br><input name="default_domain" value="{{ st.default_domain }}" style="width:100%"></p>
+<p>Split DNS domains (pisah koma)<br><input name="split_dns" value="{{ st.split_dns }}" style="width:100%"></p>
+<p class="f"><span>Client network<br><input name="clientnet" value="{{ st.clientnet }}"></span><span>Netmask<br><input name="clientnetmask" value="{{ st.clientnetmask }}"></span></p>
+<p>Auto-login ulang (detik)<br><input name="cookie_timeout" type="number" min="0" max="86400" value="{{ st.cookie_timeout }}" style="width:160px" required><br><span class="m">Isi 0 supaya setiap putus wajib login ulang. Default 300 (5 menit).</span></p>
+<button>Simpan dan terapkan</button></form>
+</div>
+<div class="card"><h2>Change Port VPN</h2>
+<p class="m">Alamat klien VPN saat ini: <b>{{ su.vpn_host }}:{{ su.get('vpn_port', 10433) }}</b> (TCP dan UDP).</p>
+<form method="post" action="{{ url_for('vpn_port') }}" class="f" onsubmit="return confirm('Ubah port VPN? Semua sesi VPN aktif akan terputus.')"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<input name="port" type="number" min="1" max="65535" value="{{ su.get('vpn_port', 10433) }}" required style="width:140px"><button>Ubah port</button></form>
+<p class="m">Jika port baru gagal dipakai, port dikembalikan ke yang lama.</p>
+<p class="warn">Setelah berhasil: buka port baru TCP dan UDP di firewall/NAT, tutup port lama, dan ubah alamat di klien VPN. Sesi aktif terputus. Port 22, 80, 443, 8444, dan 18080 tidak bisa dipakai.</p></div>
+<div class="card"><h2>Backup pengaturan</h2>
+<p><a href="{{ url_for('backup_download') }}"><button type="button">Unduh pengaturan (JSON)</button></a></p>
+<form method="post" action="{{ url_for('backup') }}" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="file" name="file" accept=".json" required> <button class="o">Pulihkan</button></form>
+</div>
+<div class="card"><h2>Zona waktu dan format tanggal</h2>
+<form method="post" action="{{ url_for('prefs') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<p>Zona waktu<br><select name="tz">{% for k,v in tzones.items() %}<option value="{{ k }}"{% if prefs.tz==k %} selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select></p>
+<p>Format tanggal<br><select name="datefmt">{% for k,v in datefmts.items() %}<option value="{{ k }}"{% if prefs.datefmt==k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></p>
+<p>Format jam<br><select name="h24"><option value="1"{% if prefs.h24 %} selected{% endif %}>24 jam (14:50)</option><option value="0"{% if not prefs.h24 %} selected{% endif %}>12 jam (2:50 PM)</option></select></p>
+<button>Simpan</button></form>
+<p class="m">Berlaku untuk semua tanggal dan jam di GUI, dan batas hari pada Top 10.</p></div>{% endblock %}

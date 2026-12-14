@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_uc.html" import ucell %}{% block body %}
+<div class="card"><h1>Log</h1>
+<p class="m">Filter tanggal berlaku untuk Riwayat login dan Top 10.</p>
+<p class="pills">{% for k,n in (('today','Hari ini'),('yday','Kemarin'),('7','7 hari'),('30','30 hari'),('365','1 tahun'),('all','Semua')) %}<a class="b{% if fr.rng==k %} on{% endif %}" href="{{ url_for('logs', rng=k) }}">{{ n }}</a>{% endfor %}</p>
+<form method="get" action="{{ url_for('logs') }}" class="f" style="align-items:flex-end"><input type="hidden" name="rng" value="custom">
+<label class="m">Dari<br><input type="date" name="from" value="{{ fr.frm }}"></label><label class="m">Sampai<br><input type="date" name="to" value="{{ fr.to }}"></label>
+<button class="{{ '' if fr.rng=='custom' else 'l' }}">Custom</button></form>
+<p class="m" style="margin-top:8px">Rentang aktif: <b>{{ fr.label }}</b>{% if fr.rng=='custom' %} ({{ fr.frm or '...' }} sampai {{ fr.to or 'sekarang' }}){% endif %}. Hari dihitung menurut zona waktu di Pengaturan.</p></div>
+<div class="card"><h2>Riwayat login <span class="m">({{ fr.label }})</span></h2>
+{% if hist %}<div class="tw"><table class="nw"><tr><th>User</th><th>IP publik</th><th>IP VPN</th><th>Perangkat</th><th>Mulai</th><th>Selesai</th><th>Durasi</th><th>Trafik</th></tr>
+{% for h in hist %}<tr><td data-l="User">{{ ucell(h.user) }}</td><td data-l="IP publik">{{ h.ip }}</td><td data-l="IP VPN">{{ h.vpn_ip or '-' }}</td><td data-l="Perangkat" class="wrap"><div class="dv">{% if h.host %}<b>{{ h.host }}</b><br>{% endif %}<span class="m">{{ h.ua or ('' if h.host else '-') }}</span></div></td><td data-l="Mulai"><span class="ts" data-ts="{{ h.start|int }}"></span></td><td data-l="Selesai"><span class="ts" data-ts="{{ h.end|int }}"></span></td><td data-l="Durasi">{{ h.dur }}</td><td data-l="Trafik">↑ {{ h.rx_h }}<br>↓ {{ h.tx_h }}</td></tr>{% endfor %}</table></div>
+{{ pager(hp, 'hp', q, 'logs') }}
+<p class="m">Sesi yang lebih singkat dari sekitar 15 detik bisa tidak tercatat.</p>
+{% else %}<p class="m">Belum ada riwayat.</p>{% endif %}</div>
+<div class="card"><h2>Top 10 user berdasarkan lama terhubung <span class="m">({{ fr.label }})</span></h2>
+{% if top %}<div class="tw"><table class="nw"><tr><th>#</th><th>User</th><th>Total durasi</th></tr>
+{% for t in top %}<tr><td data-l="Peringkat">{{ t.rank }}</td><td data-l="User">{{ ucell(t.user) }}</td><td data-l="Total durasi">{{ t.dur }}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="m">Belum ada data untuk rentang ini.</p>{% endif %}
+<p class="m">Dihitung sejak fitur ini aktif; sesi yang terputus-putus dijumlahkan. Hari dihitung dengan zona waktu WIB.</p></div>
+<script>fmtAll(1);</script>{% endblock %}

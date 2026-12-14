@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block body %}<div class="card" style="max-width:440px;margin:40px auto"><h1>Setup awal</h1>
+<p class="m">Pertama kali dipakai. Masukkan token setup (dicetak oleh install.sh, juga ada di <code>.env</code> sebagai SETUP_TOKEN), lalu buat password admin GUI.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<p><input name="token" placeholder="Token setup" autofocus required style="width:100%"></p>
+<p><input type="password" name="password" placeholder="Password admin baru (min 8)" required minlength="8" style="width:100%"></p>
+<p><input type="password" name="password2" placeholder="Ulangi password" required minlength="8" style="width:100%"></p>
+<button>Lanjut</button></form></div>{% endblock %}

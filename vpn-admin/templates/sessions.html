@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_uc.html" import ucell %}{% block body %}
+<div class="card"><h1>Dashboard</h1>
+<div class="sv">{% for v in svc %}<div class="svc"><div class="sh"><span class="dot {{ 'up' if v.up else 'dn' }}"></span><b>{{ v.name }}</b></div><div class="sb"><span class="chip {{ 'sp' if v.up else 'dn' }}">{{ 'Up' if v.up else 'Down' }}</span> <span class="m">{{ v.detail }}</span></div></div>{% endfor %}<div class="svc"><div class="sh"><span class="dot up" style="background:var(--a)"></span><b>Sesi aktif</b></div><div class="sb"><span class="chip cnt">{{ n_active }}</span> <span class="m">user terhubung</span></div></div></div></div>
+<div class="card"><h2>Session VPN aktif</h2>
+{% if err %}<div class="fl err">{{ err }}</div>{% endif %}
+{% if rows %}<div class="tw"><table class="nw"><tr><th>User</th><th>IP publik</th><th>IP VPN</th><th>Perangkat</th><th>Terhubung</th><th>Durasi</th><th>Trafik</th><th>Kecepatan</th><th></th></tr>
+{% for r in rows %}<tr><td data-l="User">{{ ucell(r.user) }}</td><td data-l="IP publik">{{ r.ip }}</td><td data-l="IP VPN">{{ r.vpn_ip or '-' }}</td>
+<td data-l="Perangkat" class="wrap"><div class="dv">{% if r.host %}<b>{{ r.host }}</b><br>{% endif %}<span class="m">{{ r.ua or ('' if r.host else '-') }}</span></div></td>
+<td data-l="Terhubung"><span class="ts" data-ts="{{ r.since|int }}"></span></td><td data-l="Durasi">{{ r.dur }}</td>
+<td data-l="Trafik">↑ {{ r.rx_h }}<br>↓ {{ r.tx_h }}</td><td data-l="Kecepatan">↑ {{ r.rxr_h }}<br>↓ {{ r.txr_h }}</td><td class="act">
+<form class="i" method="post"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ r.id }}"><button class="d" onclick="return confirm('Putuskan sesi {{ r.user }}?')">Putuskan</button></form></td></tr>{% endfor %}</table></div>
+{{ pager(ap, 'ap', q, 'sessions') }}
+{% elif not err %}<p class="m">Tidak ada sesi aktif.</p>{% endif %}
+</div>
+<script>
+fmtAll(1);
+setTimeout(function(){location.reload()},30000);
+</script>{% endblock %}
