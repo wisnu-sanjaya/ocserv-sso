@@ -33,7 +33,7 @@ KC_ADMIN_PASSWORD = os.environ.get("KC_ADMIN_PASSWORD", "")
 HOST_DIR = os.environ.get("HOST_DIR", "").rstrip("/")
 BUILD_DIR = os.environ.get("OCSERV_BUILD_DIR", "/ocserv-build")
 IMAGE = "ocserv-saml:local"
-APP_VERSION = "2.11.4"
+APP_VERSION = "2.11.7"
 
 
 def _read(path, default=""):

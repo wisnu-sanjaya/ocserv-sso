@@ -18,7 +18,7 @@
 <div class="card"><h2>Kecualikan dari VPN ({{ st.no_routes|length }})</h2>
 <p class="m">IP atau jaringan di sini tidak lewat VPN, tapi langsung lewat internet klien (berlaku di Full maupun Split). Dipakai agar klien bisa mengakses IP publik server VPN sendiri.</p>
 <form method="post" class="f"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="addex">
-<input name="cidr" placeholder="103.209.10.22 atau 103.209.10.0/24" required><input name="note" placeholder="Catatan (opsional)"><button>Tambah</button></form>
+<input name="cidr" placeholder="203.0.113.5 atau 203.0.113.0/24" required><input name="note" placeholder="Catatan (opsional)"><button>Tambah</button></form>
 <form method="post" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="addexhost"><button class="o">Kecualikan IP publik host VPN</button></form>
 {% if st.no_routes %}<div class="tw"><table class="nw"><tr><th>Network</th><th>Catatan</th><th></th></tr>{% for r in st.no_routes %}<tr><td data-l="Network">{{ r.cidr.replace('/32','') }}</td><td data-l="Catatan" class="wrap">{{ r.note }}</td>
 <td class="act"><form class="i" method="post"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="delex"><input type="hidden" name="cidr" value="{{ r.cidr }}"><button class="d">Hapus</button></form></td></tr>{% endfor %}</table></div>{% endif %}

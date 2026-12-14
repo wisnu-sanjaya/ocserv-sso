@@ -2,6 +2,7 @@
 # Install Keycloak + Postgres + GUI vpn-admin. TANPA input dan TANPA edit file.
 # Setelah selesai, semua setup dilakukan lewat wizard di GUI (browser).
 # Pakai: sudo ./install.sh        (opsional: INSTALL_DIR=/opt/docker/ocserv-sso NPM_IP=192.168.x.x)
+# Mode Docker Hub (tanpa build):  sudo REGISTRY=wisnusanjaya ./install.sh      (TAG=2.11.4 opsional, default latest)
 set -euo pipefail
 DIR="${INSTALL_DIR:-/opt/docker/ocserv-sso}"
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -21,13 +22,13 @@ if [ "$SRC" != "$DIR" ]; then
     echo ">> Folder $DIR sudah ada, backup ke $BK"
     cp -a "$DIR" "$BK"
   fi
-  cp "$SRC/docker-compose.yml" "$SRC/backup.sh" "$SRC/.env.example" "$DIR/"
+  cp "$SRC/docker-compose.yml" "$SRC/backup.sh" "$SRC/update.sh" "$SRC/push.sh" "$SRC/.env.example" "$DIR/"
   rm -rf "$DIR/vpn-admin/templates" "$DIR/ocserv-build"
   mkdir -p "$DIR/vpn-admin"
   cp -r "$SRC/vpn-admin/." "$DIR/vpn-admin/"
   cp -r "$SRC/ocserv-build" "$DIR/ocserv-build"
 fi
-chmod +x "$DIR/backup.sh"
+chmod +x "$DIR/backup.sh" "$DIR/update.sh" "$DIR/push.sh" 2>/dev/null || true
 
 if [ ! -f "$DIR/.env" ]; then
   cp "$DIR/.env.example" "$DIR/.env"
@@ -41,6 +42,11 @@ setv KC_DB_PASSWORD "$(rand 24)"
 setv ADMIN_SECRET_KEY "$(rand 48)"
 setv SETUP_TOKEN "$(rand 12)"
 [ -n "${NPM_IP:-}" ] && sed -i "s|^NPM_IP=.*|NPM_IP=$NPM_IP|" "$DIR/.env"
+if [ -n "${REGISTRY:-}" ]; then
+  sed -i '/^#\? \?VPN_ADMIN_IMAGE=/d;/^#\? \?OCSERV_IMAGE=/d' "$DIR/.env"
+  echo "VPN_ADMIN_IMAGE=$REGISTRY/ocserv-sso-admin:${TAG:-latest}" >> "$DIR/.env"
+  echo "OCSERV_IMAGE=$REGISTRY/ocserv-sso-ocserv:${TAG:-latest}" >> "$DIR/.env"
+fi
 
 set -a; . "$DIR/.env"; set +a
 if [ -n "${NPM_IP:-}" ] && command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
@@ -50,8 +56,17 @@ if [ -n "${NPM_IP:-}" ] && command -v ufw >/dev/null 2>&1 && ufw status | grep -
 fi
 
 cd "$DIR"
-docker compose pull postgres keycloak
-docker compose up -d --build
+if grep -q "^VPN_ADMIN_IMAGE=.\+" .env && grep -q "^OCSERV_IMAGE=.\+" .env; then
+  echo ">> Mode registry: image dari Docker Hub, tanpa build"
+  docker compose pull postgres keycloak vpn-admin
+  OCS="$(sed -n 's/^OCSERV_IMAGE=//p' .env | tail -1)"
+  docker pull "$OCS"
+  docker tag "$OCS" ocserv-saml:local
+  docker compose up -d
+else
+  docker compose pull postgres keycloak
+  docker compose up -d --build
+fi
 
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
@@ -59,6 +74,6 @@ echo "================ SELESAI ================"
 echo "Buka GUI untuk wizard setup:  http://${IP:-IP-SERVER}:${ADMIN_PORT:-8444}"
 echo "Token setup (dipakai sekali di wizard):  ${SETUP_TOKEN}"
 echo
-echo "Tips: buat dulu Proxy Host NPM untuk domain GUI dan domain SSO (README bagian 2),"
+echo "Tips: buat dulu Proxy Host NPM untuk domain GUI dan domain SSO (README, bagian NPM),"
 echo "lalu buka wizard lewat https domain GUI supaya password tidak lewat HTTP polos."
 echo "Semua rahasia ada di $DIR/.env (chmod 600). Kamu tidak perlu mengeditnya."
