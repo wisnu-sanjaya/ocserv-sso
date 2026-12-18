@@ -13,9 +13,9 @@
 <input name="port" type="number" min="1" max="65535" value="{{ su.get('vpn_port', 10433) }}" required style="width:140px"><button>Ubah port</button></form>
 <p class="m">Jika port baru gagal dipakai, port dikembalikan ke yang lama.</p>
 <p class="warn">Setelah berhasil: buka port baru TCP dan UDP di firewall/NAT, tutup port lama, dan ubah alamat di klien VPN. Sesi aktif terputus. Port 22, 80, 443, 8444, dan 18080 tidak bisa dipakai.</p></div>
-<div class="card"><h2>Backup pengaturan</h2>
-<p><a href="{{ url_for('backup_download') }}"><button type="button">Unduh pengaturan (JSON)</button></a></p>
-<form method="post" action="{{ url_for('backup') }}" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="file" name="file" accept=".json" required> <button class="o">Pulihkan</button></form>
+<div class="card"><h2>Backup dan restore</h2>
+<p><a href="{{ url_for('backup_download') }}"><button type="button">Backup</button></a></p>
+<form method="post" action="{{ url_for('backup') }}" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="file" name="file" accept=".json" required> <button class="o">Restore</button></form>
 </div>
 <div class="card"><h2>Zona waktu dan format tanggal</h2>
 <form method="post" action="{{ url_for('prefs') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}">

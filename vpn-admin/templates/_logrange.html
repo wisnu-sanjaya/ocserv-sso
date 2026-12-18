@@ -1,0 +1,9 @@
+{% from "_ltabs.html" import ltabs %}{% macro logrange(page, fr, uq, role) %}
+<div class="card"><h1>Log</h1>{{ ltabs(page, role) }}
+<p class="m">Filter tanggal berlaku untuk Riwayat login dan Top login.</p>
+<p class="pills">{% for k,n in (('today','Hari ini'),('yday','Kemarin'),('7','7 hari'),('30','30 hari'),('365','1 tahun'),('all','Semua')) %}<a class="b{% if fr.rng==k %} on{% endif %}" href="{{ url_for(page, rng=k, user=(uq or None) if page=='logs' else None) }}">{{ n }}</a>{% endfor %}</p>
+<form method="get" action="{{ url_for(page) }}" class="f" style="align-items:flex-end"><input type="hidden" name="rng" value="custom">{% if uq and page=='logs' %}<input type="hidden" name="user" value="{{ uq }}">{% endif %}
+<label class="m">Dari<br><input type="date" name="from" value="{{ fr.frm }}"></label><label class="m">Sampai<br><input type="date" name="to" value="{{ fr.to }}"></label>
+<button class="{{ '' if fr.rng=='custom' else 'l' }}">Custom</button></form>
+<p class="m" style="margin-top:8px">Rentang aktif: <b>{{ fr.label }}</b>{% if fr.rng=='custom' %} ({{ fr.frm or '...' }} sampai {{ fr.to or 'sekarang' }}){% endif %}. Hari dihitung menurut zona waktu di Pengaturan.</p></div>
+{% endmacro %}

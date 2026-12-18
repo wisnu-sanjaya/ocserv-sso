@@ -228,3 +228,19 @@ Jika versi tidak berubah setelah update: pastikan `unzip -o ocserv-sso.zip -x .e
 - Tidak ada rahasia di repo atau image: password Keycloak, kunci GUI, dan token setup dibuat acak oleh `install.sh` ke `.env` (diabaikan Git). Google Client ID dan Secret diisi tiap pengguna di wizard.
 - v2.11.6: contoh IP di placeholder Blacklist IP diganti 203.0.113.x; README bagian 22 (Docker Hub dan GitHub).
 - v2.11.7: README.md baru (untuk GitHub); README lama dipindah ke docs/riwayat-versi.md.
+- v2.12.0: Metode login di Pengaturan: Google, Microsoft Entra ID (OIDC, alias azure), dan LDAP/AD (user federation Keycloak, editMode UNSYNCED). Wizard: Google dan email awal opsional. Halaman login Keycloak otomatis: satu IdP tanpa LDAP langsung redirect, selain itu halaman pilihan. OTP berlaku untuk google dan azure.
+- v2.12.1: LDAP: kolom Group LDAP (DN) dengan opsi group bertingkat (AD, matching rule 1.2.840.113556.1.4.1941); filter memberOf dibuat otomatis dan di-escape, digabung dengan filter tambahan.
+- v2.13.0: Menu Direktori (tabel group dan user Azure/LDAP), sinkron otomatis (Microsoft Graph dengan permission Application User.Read.All dan Group.Read.All; LDAP lewat ldap3 dan sinkron Keycloak). Anggota group otomatis jadi user, yang keluar dinonaktifkan dan di-logout, pengaman daftar kosong, kolom Sumber di Users, Group Azure di Pengaturan. Modul baru directory.py, dependensi ldap3.
+- v2.13.1: Default interval sinkron Direktori 5 menit (sebelumnya 10).
+- v2.14.0: Pengaturan Google, Entra ID, dan LDAP pindah ke menu Setup (tab Google, Entra ID, LDAP, Domain), tampilan tab seperti menu Users.
+- v2.14.1: Blacklist IP pindah dari menu samping menjadi tab pertama di menu Log (tab Blacklist IP, Riwayat login).
+- v2.14.2: Di menu Log, tab Blacklist IP jadi tab kedua (setelah Riwayat login).
+- v2.14.3: Panduan PDF untuk Entra ID dan LDAP (link di tab Setup masing-masing).
+- v2.14.4: Panduan Entra ID dirombak: user cukup ditambah di menu Users, sinkron group jadi bagian opsional.
+- v2.15.0: Export CSV dan PDF untuk daftar User, daftar Group, dan Riwayat login (modul baru export.py, dependensi reportlab). Group punya daftar IP ditolak (/32, /24, dst; baris `!` di file acl, vpn-acl.sh diperbarui). Riwayat login bisa difilter per user. Top 10 user punya donut. Perlu build ulang kedua image (ocserv dan vpn-admin).
+- v2.15.1: Perbaikan Dockerfile vpn-admin: semua modul .py ikut disalin ke image (sebelumnya hanya app.py dan kcsetup.py, sehingga export.py gagal diimpor dan directory.py tidak ikut).
+- v2.16.0: Sumber user mengikuti metode login di Setup (Gmail, Entra ID, LDAP; dibaca dari link IdP di Keycloak, user yang belum login mengikuti metode yang terpasang). Export User dan Group digabung jadi satu file CSV atau PDF (tabel user dan tabel group dengan anggota, ACL, Blok IP). IP ditolak diganti nama jadi Blok IP. Group bisa diberi route bebas (/32, /25, dst) di luar daftar Mode Tunnel.
+- v2.16.1: PDF riwayat login dirapikan: kolom IP, waktu, durasi, dan trafik tidak lagi terpotong ke baris kedua (lebar kolom diatur, isi tidak dipecah).
+- v2.16.2: Nama kolom Blok IP di Group diganti menjadi Deny (tabel, tombol, export).
+- v2.16.3: Top 10 user pindah ke tab sendiri bernama Top login (di samping Riwayat login). Tombol Unduh pengaturan (JSON) jadi Backup, Pulihkan jadi Restore.
+- v2.16.4: menu Setup diganti nama SSO, route bebas di Group dihapus, teks di halaman Users jadi 3 baris.

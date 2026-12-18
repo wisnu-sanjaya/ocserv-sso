@@ -3,3 +3,5 @@ docker==7.*
 requests==2.*
 gunicorn==23.*
 cryptography>=42
+ldap3>=2.9
+reportlab>=4.0

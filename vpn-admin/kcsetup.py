@@ -116,15 +116,23 @@ class KC:
             self.req("PUT", self.realm_path("/authentication/required-actions/CONFIGURE_TOTP"), json=j)
         return alias
 
+    IDPS = ("google", "azure")
+
+    def idp_get(self, alias):
+        r = self.req("GET", self.realm_path(f"/identity-provider/instances/{alias}"), ok=(200, 404))
+        return r.json() if r.status_code == 200 else None
+
     def otp_enabled(self):
-        g = self.req("GET", self.realm_path("/identity-provider/instances/google"), ok=(200, 404))
-        return g.status_code == 200 and g.json().get("postBrokerLoginFlowAlias") == self.OTP_FLOW
+        return any((i := self.idp_get(a)) and i.get("postBrokerLoginFlowAlias") == self.OTP_FLOW for a in self.IDPS)
 
     def set_otp(self, on):
-        g = self.req("GET", self.realm_path("/identity-provider/instances/google"))
-        idp = g.json()
-        idp["postBrokerLoginFlowAlias"] = self.ensure_otp_flow() if on else ""
-        self.req("PUT", self.realm_path("/identity-provider/instances/google"), json=idp)
+        found = [i for i in (self.idp_get(a) for a in self.IDPS) if i]
+        if not found:
+            raise RuntimeError("Belum ada login Google atau Microsoft yang aktif")
+        flow = self.ensure_otp_flow() if on else ""
+        for idp in found:
+            idp["postBrokerLoginFlowAlias"] = flow
+            self.req("PUT", self.realm_path(f"/identity-provider/instances/{idp['alias']}"), json=idp)
         return on
 
     def reset_otp(self, user_id):
@@ -136,8 +144,8 @@ class KC:
                 n += 1
         return n
 
-    def ensure_auto_redirect(self):
-        """Browser flow langsung ke Google (tanpa halaman login Keycloak)."""
+    def ensure_auto_redirect(self, provider="google"):
+        """Browser flow langsung ke satu IdP (tanpa halaman login Keycloak)."""
         ex = self.req("GET", self.realm_path("/authentication/flows/browser/executions")).json()
         red = next((e for e in ex if e.get("providerId") == "identity-provider-redirector"), None)
         if not red:
@@ -147,12 +155,123 @@ class KC:
             self.req("PUT", self.realm_path("/authentication/flows/browser/executions"), json=red)
         if red.get("authenticationConfig"):
             cfg = self.req("GET", self.realm_path(f"/authentication/config/{red['authenticationConfig']}")).json()
-            cfg["config"]["defaultProvider"] = "google"
+            cfg["config"]["defaultProvider"] = provider
             self.req("PUT", self.realm_path(f"/authentication/config/{cfg['id']}"), json=cfg)
         else:
             self.req("POST", self.realm_path(f"/authentication/executions/{red['id']}/config"),
-                     json={"alias": "google-redirect", "config": {"defaultProvider": "google"}})
-        return "login langsung ke Google"
+                     json={"alias": provider + "-redirect", "config": {"defaultProvider": provider}})
+        return f"login langsung ke {provider}"
+
+    def disable_auto_redirect(self):
+        ex = self.req("GET", self.realm_path("/authentication/flows/browser/executions")).json()
+        red = next((e for e in ex if e.get("providerId") == "identity-provider-redirector"), None)
+        if red and red.get("requirement") != "DISABLED":
+            red["requirement"] = "DISABLED"
+            self.req("PUT", self.realm_path("/authentication/flows/browser/executions"), json=red)
+
+    def login_methods(self):
+        """(daftar IdP aktif, ada LDAP?)"""
+        idps = self.req("GET", self.realm_path("/identity-provider/instances")).json()
+        on = [i["alias"] for i in idps if i.get("enabled", True) and i["alias"] in self.IDPS]
+        return on, self.ldap_component() is not None
+
+    def sync_login_mode(self):
+        """Satu IdP saja dan tanpa LDAP: langsung ke IdP itu. Selain itu: tampilkan halaman login Keycloak
+        (tombol Google/Microsoft dan form username-password LDAP)."""
+        idps, ldap = self.login_methods()
+        if len(idps) == 1 and not ldap:
+            self.ensure_auto_redirect(idps[0])
+            return f"login langsung ke {idps[0]}"
+        self.disable_auto_redirect()
+        return "halaman login Keycloak (pilihan metode)" if (idps or ldap) else "belum ada metode login"
+
+    # ---- Microsoft Entra ID (Azure AD) lewat OIDC ----
+    def ensure_azure(self, tenant, client_id, client_secret):
+        alias = self.ensure_first_login_flow()
+        b = f"https://login.microsoftonline.com/{tenant}"
+        cfg = {"clientId": client_id, "clientSecret": client_secret,
+               "authorizationUrl": b + "/oauth2/v2.0/authorize", "tokenUrl": b + "/oauth2/v2.0/token",
+               "jwksUrl": b + "/discovery/v2.0/keys", "issuer": b + "/v2.0",
+               "userInfoUrl": "https://graph.microsoft.com/oidc/userinfo", "logoutUrl": b + "/oauth2/v2.0/logout",
+               "useJwksUrl": "true", "validateSignature": "true", "clientAuthMethod": "client_secret_post",
+               "defaultScope": "openid email profile", "syncMode": "IMPORT", "prompt": "select_account"}
+        idp = {"alias": "azure", "displayName": "Microsoft", "providerId": "oidc", "enabled": True, "trustEmail": True,
+               "firstBrokerLoginFlowAlias": alias, "config": cfg}
+        cur = self.idp_get("azure")
+        if cur:
+            if cur.get("postBrokerLoginFlowAlias"):
+                idp["postBrokerLoginFlowAlias"] = cur["postBrokerLoginFlowAlias"]
+            self.req("PUT", self.realm_path("/identity-provider/instances/azure"), json=idp)
+            return "Microsoft IdP diperbarui"
+        self.req("POST", self.realm_path("/identity-provider/instances"), json=idp)
+        return "Microsoft IdP dibuat"
+
+    def delete_idp(self, alias):
+        r = self.req("DELETE", self.realm_path(f"/identity-provider/instances/{alias}"), ok=(200, 204, 404))
+        return r.status_code != 404
+
+    # ---- LDAP / Active Directory (User Federation) ----
+    LDAP_TYPE = "org.keycloak.storage.UserStorageProvider"
+
+    def ldap_component(self):
+        rid = self.req("GET", self.realm_path()).json()["id"]
+        for c in self.req("GET", self.realm_path("/components"),
+                          params={"type": self.LDAP_TYPE, "parent": rid}).json():
+            if c.get("providerId") == "ldap":
+                return c
+        return None
+
+    @staticmethod
+    def ldap_config(c, bind_pw):
+        ad = c.get("type") == "ad"
+        cfg = {"enabled": ["true"], "priority": ["0"], "vendor": ["ad" if ad else "other"],
+               "connectionUrl": [c["url"]], "usersDn": [c["users_dn"]], "authType": ["simple"],
+               "bindDn": [c["bind_dn"]], "bindCredential": [bind_pw],
+               "usernameLDAPAttribute": ["sAMAccountName" if ad else "uid"],
+               "rdnLDAPAttribute": ["cn" if ad else "uid"],
+               "uuidLDAPAttribute": ["objectGUID" if ad else "entryUUID"],
+               "userObjectClasses": ["person, organizationalPerson, user" if ad else "inetOrgPerson, organizationalPerson"],
+               "editMode": ["UNSYNCED"], "importEnabled": ["true"], "syncRegistrations": ["false"],
+               "searchScope": ["2"], "pagination": ["true"], "connectionPooling": ["true"],
+               "cachePolicy": ["DEFAULT"], "fullSyncPeriod": ["-1"], "changedSyncPeriod": ["-1"],
+               "batchSizeForSync": ["1000"], "validatePasswordPolicy": ["false"], "trustEmail": ["true"],
+               "startTls": ["false"], "useTruststoreSpi": ["ldapsOnly"]}
+        if c.get("filter"):
+            cfg["customUserSearchFilter"] = [c["filter"]]
+        return cfg
+
+    def test_ldap(self, url, bind_dn, bind_pw):
+        base = {"connectionUrl": url, "bindDn": bind_dn, "bindCredential": bind_pw,
+                "useTruststoreSpi": "ldapsOnly", "authType": "simple", "connectionTimeout": "", "startTls": "false"}
+        self.req("POST", self.realm_path("/testLDAPConnection"), json={**base, "action": "testConnection"})
+        self.req("POST", self.realm_path("/testLDAPConnection"), json={**base, "action": "testAuthentication"})
+        return "koneksi dan bind berhasil"
+
+    def ensure_ldap(self, c, bind_pw):
+        rid = self.req("GET", self.realm_path()).json()["id"]
+        body = {"name": "ldap", "providerId": "ldap", "providerType": self.LDAP_TYPE, "parentId": rid,
+                "config": self.ldap_config(c, bind_pw)}
+        cur = self.ldap_component()
+        if cur:
+            body["id"] = cur["id"]
+            self.req("PUT", self.realm_path(f"/components/{cur['id']}"), json=body)
+            return "LDAP diperbarui"
+        self.req("POST", self.realm_path("/components"), json=body)
+        return "LDAP dibuat"
+
+    def sync_ldap(self):
+        cur = self.ldap_component()
+        if not cur:
+            raise RuntimeError("LDAP belum diatur")
+        r = self.req("POST", self.realm_path(f"/user-storage/{cur['id']}/sync"),
+                     params={"action": "triggerFullSync"}).json()
+        return r.get("status") or "sinkron selesai"
+
+    def delete_ldap(self):
+        cur = self.ldap_component()
+        if cur:
+            self.req("DELETE", self.realm_path(f"/components/{cur['id']}"))
+        return bool(cur)
 
     def ensure_saml_client(self, vpn_host, port):
         eid = f"https://{vpn_host}:{port}/saml/sp/metadata/AC-SAML"

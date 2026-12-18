@@ -1,0 +1,32 @@
+{% extends "base.html" %}{% from "_stabs.html" import stabs %}{% block body %}
+<div class="card"><h1>SSO</h1>{{ stabs(kind) }}</div>
+{% if kind=='google' %}<div class="card"><h2>Google <span class="m">{{ 'aktif' if su.get('google_id') else 'belum diatur' }}</span></h2>
+<form method="post" action="{{ url_for('lm_google') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<p class="m">Redirect URI di Google Cloud: <code>https://{{ su.get('sso_domain') or 'DOMAIN-SSO' }}/realms/vpn/broker/google/endpoint</code> &middot; <a href="{{ url_for('panduan_google') }}" target="_blank">Panduan (PDF)</a></p>
+<p>Client ID<br><input name="google_id" value="{{ su.get('google_id','') }}" style="width:100%" required></p>
+<p>Client Secret<br><input type="password" name="google_secret" placeholder="{{ 'tersimpan, kosongkan jika tidak diubah' if su.get('google_secret') else '' }}" {{ '' if su.get('google_secret') else 'required' }} style="width:100%"></p>
+<p class="f"><button>Simpan Google</button>{% if su.get('google_id') %}<button class="o" name="action" value="remove" formnovalidate onclick="return confirm('Hapus login Google?')">Hapus</button>{% endif %}</p></form>
+</div>{% endif %}
+{% if kind=='azure' %}<div class="card"><h2>Microsoft Entra ID <span class="m">{{ 'aktif' if su.get('azure_id') else 'belum diatur' }}</span></h2>
+<form method="post" action="{{ url_for('lm_azure') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<p class="m"><a href="{{ url_for('panduan_entra') }}" target="_blank">Panduan (PDF)</a> &middot; Redirect URI di App registration (Web): <code>https://{{ su.get('sso_domain') or 'DOMAIN-SSO' }}/realms/vpn/broker/azure/endpoint</code>. Token harus memuat claim <code>email</code> (Token configuration, Add optional claim).</p>
+<p>Tenant ID (Directory ID)<br><input name="azure_tenant" value="{{ su.get('azure_tenant','') }}" placeholder="00000000-0000-0000-0000-000000000000" style="width:100%" required></p>
+<p>Client ID (Application ID)<br><input name="azure_id" value="{{ su.get('azure_id','') }}" placeholder="00000000-0000-0000-0000-000000000000" style="width:100%" required></p>
+<p>Client Secret (Value)<br><input type="password" name="azure_secret" placeholder="{{ 'tersimpan, kosongkan jika tidak diubah' if su.get('azure_secret') else '' }}" {{ '' if su.get('azure_secret') else 'required' }} style="width:100%"></p>
+<p>Group Azure (Object ID, opsional)<br><input name="azure_group" value="{{ su.get('azure_group','') }}" placeholder="00000000-0000-0000-0000-000000000000" style="width:100%"><br><span class="m">Anggota group ini otomatis jadi user VPN (menu Users, Direktori); yang keluar dinonaktifkan. Butuh permission Application User.Read.All dan Group.Read.All dengan Grant admin consent.</span></p>
+<p class="f"><button>Simpan Microsoft</button>{% if su.get('azure_id') %}<button class="o" name="action" value="remove" formnovalidate onclick="return confirm('Hapus login Microsoft?')">Hapus</button>{% endif %}</p></form>
+</div>{% endif %}
+{% if kind=='ldap' %}<div class="card"><h2>LDAP / Active Directory <span class="m">{{ 'aktif' if su.get('ldap_url') else 'belum diatur' }}</span></h2>
+<form method="post" action="{{ url_for('lm_ldap') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<p class="m"><a href="{{ url_for('panduan_ldap') }}" target="_blank">Panduan (PDF)</a> &middot; User mengetik username dan password di halaman login Keycloak. Setiap user wajib punya atribut <code>mail</code>. Isi Group LDAP supaya hanya anggota group itu yang bisa masuk (Users DN boleh root domain).</p>
+<p>Jenis<br><select name="ldap_type" style="width:100%"><option value="ad"{% if su.get('ldap_type','ad')=='ad' %} selected{% endif %}>Active Directory</option><option value="openldap"{% if su.get('ldap_type')=='openldap' %} selected{% endif %}>OpenLDAP / lainnya</option></select></p>
+<p>Alamat<br><input name="ldap_url" value="{{ su.get('ldap_url','') }}" placeholder="ldaps://dc1.corp.local:636" style="width:100%" required></p>
+<p>Bind DN (akun baca)<br><input name="ldap_bind_dn" value="{{ su.get('ldap_bind_dn','') }}" placeholder="CN=svc-vpn,OU=Service,DC=corp,DC=local" style="width:100%" required></p>
+<p>Password bind<br><input type="password" name="ldap_bind_pw" placeholder="{{ 'tersimpan, kosongkan jika tidak diubah' if su.get('ldap_bind_pw') else '' }}" {{ '' if su.get('ldap_bind_pw') else 'required' }} style="width:100%"></p>
+<p>Users DN<br><input name="ldap_users_dn" value="{{ su.get('ldap_users_dn','') }}" placeholder="OU=Users,DC=corp,DC=local" style="width:100%" required></p>
+<p>Group LDAP (opsional, DN group yang boleh masuk)<br><input name="ldap_group" value="{{ su.get('ldap_group','') }}" placeholder="CN=VPN-Users,OU=Groups,DC=corp,DC=local" style="width:100%"></p>
+<p><label><input type="checkbox" name="ldap_nested" value="1"{% if su.get('ldap_nested') %} checked{% endif %}> Termasuk anggota group bertingkat (hanya Active Directory)</label></p>
+<p>Filter tambahan (opsional)<br><input name="ldap_filter" value="{{ su.get('ldap_filter','') }}" placeholder="(department=IT)" style="width:100%"></p>
+<p class="f"><button>Simpan LDAP</button><button class="o" name="action" value="test">Tes koneksi</button>{% if su.get('ldap_url') %}<button class="o" name="action" value="sync">Sinkron user</button><button class="o" name="action" value="remove" formnovalidate onclick="return confirm('Hapus LDAP?')">Hapus</button>{% endif %}</p></form>
+</div>{% endif %}
+{% endblock %}

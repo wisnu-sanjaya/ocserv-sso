@@ -13,6 +13,7 @@ from functools import wraps
 
 import requests
 from kcsetup import user_body
+import export as xport
 from werkzeug.middleware.proxy_fix import ProxyFix
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -33,7 +34,7 @@ KC_ADMIN_PASSWORD = os.environ.get("KC_ADMIN_PASSWORD", "")
 HOST_DIR = os.environ.get("HOST_DIR", "").rstrip("/")
 BUILD_DIR = os.environ.get("OCSERV_BUILD_DIR", "/ocserv-build")
 IMAGE = "ocserv-saml:local"
-APP_VERSION = "2.11.7"
+APP_VERSION = "2.16.4"
 
 
 def _read(path, default=""):
@@ -289,7 +290,7 @@ def login_required(f):
 ADMINS_FILE = os.path.join(DATA_DIR, "admins.json")
 AUDIT_FILE = os.path.join(DATA_DIR, "audit.json")
 USER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,31}$")
-VIEWER_OK = {"sessions", "logs", "logout", "healthz", "static", "login", "akun", "index", "favicon"}
+VIEWER_OK = {"sessions", "logs", "logs_top", "logout", "healthz", "static", "login", "akun", "index", "favicon"}
 
 
 def admin_only(f):
@@ -541,7 +542,7 @@ def otp_toggle():
     on = request.form.get("otp") == "1"
     try:
         kc_admin().set_otp(on)
-        flash("OTP Authenticator saat konek: " + ("aktif. User diminta kode OTP setiap login Google; yang belum punya OTP diminta mendaftar dulu." if on else "mati."), "ok")
+        flash("OTP Authenticator saat konek: " + ("aktif. User diminta kode OTP setiap login Google atau Microsoft; yang belum punya OTP diminta mendaftar dulu." if on else "mati."), "ok")
     except Exception as e:  # noqa: BLE001
         flash(f"Gagal mengubah OTP: {str(e)[:200]}", "err")
     return redirect(url_for("users"))
@@ -569,6 +570,441 @@ def settings():
             flash(str(e), "err")
         return redirect(url_for("settings"))
     return render_template("settings.html", st=st, tzones=TZONES, datefmts=DATEFMTS, su=load_setup())
+
+
+# ---------- metode login (Google, Microsoft Entra ID, LDAP) ----------
+GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+LDAP_URL_RE = re.compile(r"^ldaps?://[A-Za-z0-9.\-]+(:\d{1,5})?$")
+
+
+def ldap_build_filter(ctype, group, nested, extra):
+    """Filter user LDAP dari DN group (memberOf) dan filter tambahan. Karakter khusus di DN di-escape (RFC 4515)."""
+    parts = []
+    if group:
+        g = group.replace("\\", "\\5c").replace("(", "\\28").replace(")", "\\29").replace("*", "\\2a")
+        parts.append(f"(memberOf:1.2.840.113556.1.4.1941:={g})" if ctype == "ad" and nested else f"(memberOf={g})")
+    if extra:
+        parts.append(extra)
+    if not parts:
+        return ""
+    return parts[0] if len(parts) == 1 else "(&" + "".join(parts) + ")"
+
+
+def _login_change(fn):
+    """Jalankan perubahan di Keycloak lalu sesuaikan halaman login. Mengembalikan teks hasil."""
+    if not load_setup().get("done"):
+        raise ValueError("Selesaikan setup awal dulu.")
+    k = kc_admin()
+    msg = fn(k)
+    return f"{msg}. Tampilan login: {k.sync_login_mode()}."
+
+
+def _lm_back():
+    return redirect(url_for("login_method", kind=(request.endpoint or "lm_google")[3:]))
+
+
+@app.route("/setup/login/<kind>")
+@login_required
+def login_method(kind):
+    if kind not in ("google", "azure", "ldap"):
+        return redirect(url_for("login_method", kind="google"))
+    su = load_setup()
+    if not su.get("done"):
+        return redirect(url_for("setup_config"))
+    return render_template("login_method.html", su=su, kind=kind)
+
+
+def _flash_login(fn):
+    try:
+        flash(_login_change(fn), "ok")
+    except requests.HTTPError as e:
+        flash(f"Keycloak menolak ({e.response.status_code}): {e.response.text[:150]}", "err")
+    except Exception as e:  # noqa: BLE001
+        flash(str(e)[:300], "err")
+    return _lm_back()
+
+
+@app.route("/login-methods/google", methods=["POST"])
+@login_required
+def lm_google():
+    su = load_setup()
+    if request.form.get("action") == "remove":
+        def f(k):
+            k.delete_idp("google")
+            cur = load_setup()
+            cur.pop("google_id", None)
+            cur.pop("google_secret", None)
+            save_setup(cur)
+            return "Login Google dihapus"
+        return _flash_login(f)
+    gid = request.form.get("google_id", "").strip()
+    gsec = request.form.get("google_secret", "").strip() or su.get("google_secret", "")
+    if not gid or not gsec:
+        flash("Google: Client ID dan Secret wajib diisi.", "err")
+        return _lm_back()
+
+    def f(k):
+        m = k.ensure_google(gid, gsec)
+        cur = load_setup()
+        cur.update(google_id=gid, google_secret=gsec)
+        save_setup(cur)
+        return m
+    return _flash_login(f)
+
+
+@app.route("/login-methods/azure", methods=["POST"])
+@login_required
+def lm_azure():
+    su = load_setup()
+    if request.form.get("action") == "remove":
+        def f(k):
+            k.delete_idp("azure")
+            cur = load_setup()
+            for key in ("azure_tenant", "azure_id", "azure_secret", "azure_group"):
+                cur.pop(key, None)
+            save_setup(cur)
+            return "Login Microsoft dihapus"
+        return _flash_login(f)
+    tenant = request.form.get("azure_tenant", "").strip()
+    cid = request.form.get("azure_id", "").strip()
+    sec = request.form.get("azure_secret", "").strip() or su.get("azure_secret", "")
+    grp = request.form.get("azure_group", "").strip()
+    if grp and not GUID_RE.match(grp):
+        flash("Group Azure harus berupa Object ID (GUID) atau dikosongkan.", "err")
+        return _lm_back()
+    if not GUID_RE.match(tenant) or not GUID_RE.match(cid):
+        flash("Microsoft: Tenant ID dan Client ID harus berupa GUID (contoh 11111111-2222-3333-4444-555555555555).", "err")
+        return _lm_back()
+    if not sec:
+        flash("Microsoft: Client secret wajib diisi.", "err")
+        return _lm_back()
+
+    def f(k):
+        m = k.ensure_azure(tenant, cid, sec)
+        cur = load_setup()
+        cur.update(azure_tenant=tenant, azure_id=cid, azure_secret=sec, azure_group=grp)
+        save_setup(cur)
+        _bg_sync_quiet()
+        return m
+    return _flash_login(f)
+
+
+@app.route("/login-methods/ldap", methods=["POST"])
+@login_required
+def lm_ldap():
+    su = load_setup()
+    act = request.form.get("action", "save")
+    if act == "remove":
+        def f(k):
+            k.delete_ldap()
+            cur = load_setup()
+            for key in ("ldap_type", "ldap_url", "ldap_bind_dn", "ldap_bind_pw", "ldap_users_dn", "ldap_filter", "ldap_group", "ldap_nested"):
+                cur.pop(key, None)
+            save_setup(cur)
+            return "LDAP dihapus (user hasil impor tetap ada di daftar User)"
+        return _flash_login(f)
+    if act == "sync":
+        try:
+            if not su.get("ldap_url"):
+                raise ValueError("Simpan pengaturan LDAP dulu.")
+            flash("Sinkron LDAP: " + str(kc_admin().sync_ldap())[:200], "ok")
+        except Exception as e:  # noqa: BLE001
+            flash(str(e)[:300], "err")
+        return _lm_back()
+    c = {"type": "ad" if request.form.get("ldap_type") == "ad" else "openldap",
+         "url": request.form.get("ldap_url", "").strip(),
+         "bind_dn": request.form.get("ldap_bind_dn", "").strip(),
+         "users_dn": request.form.get("ldap_users_dn", "").strip(),
+         "filter": ""}
+    extra = request.form.get("ldap_filter", "").strip()
+    group = request.form.get("ldap_group", "").strip()
+    nested = request.form.get("ldap_nested") == "1"
+    pw = request.form.get("ldap_bind_pw", "") or su.get("ldap_bind_pw", "")
+    try:
+        if not LDAP_URL_RE.match(c["url"]):
+            raise ValueError("Alamat LDAP harus berbentuk ldap://host:389 atau ldaps://host:636")
+        if not c["bind_dn"] or not c["users_dn"] or not pw:
+            raise ValueError("Bind DN, password, dan Users DN wajib diisi.")
+        if max(len(c["bind_dn"]), len(c["users_dn"]), len(extra), len(group)) > 300:
+            raise ValueError("Isian terlalu panjang.")
+        if group and "=" not in group:
+            raise ValueError("Group LDAP harus berupa DN, contoh CN=VPN-Users,OU=Groups,DC=corp,DC=local")
+        if extra and not (extra.startswith("(") and extra.endswith(")") and extra.count("(") == extra.count(")")):
+            raise ValueError("Filter tambahan harus diawali kurung, contoh (department=IT)")
+        c["filter"] = ldap_build_filter(c["type"], group, nested, extra)
+    except ValueError as e:
+        flash(str(e), "err")
+        return _lm_back()
+    if act == "test":
+        try:
+            if not load_setup().get("done"):
+                raise ValueError("Selesaikan setup awal dulu.")
+            flash("LDAP: " + kc_admin().test_ldap(c["url"], c["bind_dn"], pw) + ".", "ok")
+        except requests.HTTPError as e:
+            flash(f"LDAP gagal ({e.response.status_code}): {e.response.text[:150]}", "err")
+        except Exception as e:  # noqa: BLE001
+            flash(str(e)[:300], "err")
+        return _lm_back()
+
+    def f(k):
+        m = k.ensure_ldap(c, pw)
+        cur = load_setup()
+        cur.update(ldap_type=c["type"], ldap_url=c["url"], ldap_bind_dn=c["bind_dn"], ldap_bind_pw=pw,
+                   ldap_users_dn=c["users_dn"], ldap_filter=extra, ldap_group=group, ldap_nested=nested)
+        save_setup(cur)
+        _bg_sync_quiet()
+        return m
+    return _flash_login(f)
+
+
+# ---------- sinkron user dari Azure (Microsoft Graph) dan LDAP ----------
+SRC_FILE = os.path.join(DATA_DIR, "sources.json")
+DIR_FILE = os.path.join(DATA_DIR, "directory.json")
+SYNC_LOCK = threading.Lock()
+SYNC = {"running": False}
+SYNC_CHOICES = (5, 10, 15, 30, 60)
+
+
+def load_src():
+    d = jload(SRC_FILE, {})
+    return d if isinstance(d, dict) else {}
+
+
+def _ldap_cfg(su):
+    return {"type": su.get("ldap_type", "ad"), "url": su["ldap_url"], "bind_dn": su["ldap_bind_dn"],
+            "users_dn": su["ldap_users_dn"]}
+
+
+def reconcile(src, members, create):
+    """Samakan user di Keycloak dengan daftar anggota sumber ('azure' atau 'ldap').
+    Anggota baru dibuat (hanya azure; user LDAP diimpor Keycloak), yang keluar dinonaktifkan dan di-logout.
+    Mengembalikan (statistik, set email yang perlu diputus sesinya)."""
+    users = kc("GET", "/users", params={"max": 5000, "briefRepresentation": "false"}).json()
+    kcu = {(u.get("email") or "").lower(): u for u in users if u.get("email")}
+    srcmap = load_src()
+    if src == "ldap":
+        for email, u in kcu.items():
+            if u.get("federationLink") and email not in srcmap:
+                srcmap[email] = {"src": "ldap", "off": False}
+    want = {m["email"]: m for m in members if m.get("enabled", True)}
+    mine = [e for e, r in srcmap.items() if r.get("src") == src and not r.get("off")]
+    if not want and mine:
+        raise RuntimeError("Daftar anggota kosong padahal sebelumnya ada user. Sinkron dibatalkan supaya tidak "
+                           "menonaktifkan semua user (cek permission, group, atau filter).")
+    st = {"baru": 0, "aktif": 0, "nonaktif": 0}
+    kicked = set()
+    names = load_names()
+    for email, m in want.items():
+        u = kcu.get(email)
+        rec = srcmap.get(email)
+        if u is None:
+            if not create:
+                continue
+            kc("POST", "/users", json=user_body(email, m["name"]))
+            set_name(email, m["name"])
+            srcmap[email] = {"src": src, "off": False}
+            st["baru"] += 1
+            continue
+        if rec and rec.get("src") == src and rec.get("off"):
+            kc("PUT", f"/users/{u['id']}", json={"enabled": True})
+            rec["off"] = False
+            st["aktif"] += 1
+        if not names.get(email) and m.get("name"):
+            set_name(email, m["name"])
+    for email in mine:
+        if email in want:
+            continue
+        u = kcu.get(email)
+        if u:
+            if u.get("enabled"):
+                kc("PUT", f"/users/{u['id']}", json={"enabled": False})
+            kc("POST", f"/users/{u['id']}/logout")
+        srcmap[email]["off"] = True
+        kicked.add(email)
+        st["nonaktif"] += 1
+    with DATA_LOCK:
+        jsave(SRC_FILE, srcmap)
+    return st, kicked
+
+
+def sync_all():
+    """Ambil daftar dari Azure dan LDAP, simpan untuk tabel Direktori, lalu samakan user VPN."""
+    if not SYNC_LOCK.acquire(blocking=False):
+        raise RuntimeError("Sinkron sedang berjalan")
+    SYNC["running"] = True
+    try:
+        import directory
+        su = load_setup()
+        d = jload(DIR_FILE, {})
+        d = d if isinstance(d, dict) else {}
+        now = int(time.time())
+        kicked = set()
+        if su.get("done") and su.get("azure_id"):
+            a = d.get("azure") or {}
+            try:
+                tok = directory.graph_token(su["azure_tenant"], su["azure_id"], su["azure_secret"])
+                a["groups"] = directory.azure_groups(tok)
+                if su.get("azure_group"):
+                    members = directory.azure_members(tok, su["azure_group"])
+                    st, kk = reconcile("azure", members, True)
+                    a.update(members=members, stats=st)
+                    kicked |= kk
+                a.update(err="", ts=now)
+            except Exception as e:  # noqa: BLE001
+                a.update(err=str(e)[:300], ts=now)
+            d["azure"] = a
+        if su.get("done") and su.get("ldap_url"):
+            lc = d.get("ldap") or {}
+            try:
+                cfg, pw = _ldap_cfg(su), su["ldap_bind_pw"]
+                flt = ldap_build_filter(cfg["type"], su.get("ldap_group", ""), bool(su.get("ldap_nested")),
+                                        su.get("ldap_filter", ""))
+                members = directory.ldap_users(cfg, pw, flt)
+                try:
+                    lc["groups"] = directory.ldap_groups(cfg, pw)
+                except Exception as e:  # noqa: BLE001
+                    lc["groups_err"] = str(e)[:200]
+                kc_admin().sync_ldap()
+                st, kk = reconcile("ldap", members, False)
+                lc.update(members=members, stats=st, err="", ts=now)
+                kicked |= kk
+            except Exception as e:  # noqa: BLE001
+                lc.update(err=str(e)[:300], ts=now)
+            d["ldap"] = lc
+        d["ts"] = now
+        with DATA_LOCK:
+            jsave(DIR_FILE, d)
+        if kicked:
+            for s_ in active_sessions():
+                if s_["user"].lower() in kicked:
+                    disconnect_session(s_, "keluar dari group")
+        return d
+    finally:
+        SYNC["running"] = False
+        SYNC_LOCK.release()
+
+
+def _bg_sync():
+    """Jalankan sinkron di latar belakang (tidak menunggu)."""
+    if SYNC_LOCK.locked():
+        raise RuntimeError("Sinkron sedang berjalan")
+    SYNC["running"] = True
+
+    def run():
+        try:
+            sync_all()
+        except Exception as e:  # noqa: BLE001
+            print("sync:", e, flush=True)
+        finally:
+            SYNC["running"] = SYNC_LOCK.locked()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _bg_sync_quiet():
+    try:
+        _bg_sync()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _sync_loop():
+    time.sleep(45)
+    while True:
+        try:
+            su = load_setup()
+            if su.get("done") and (su.get("azure_id") or su.get("ldap_url")):
+                every = int(su.get("sync_min", 5)) * 60
+                last = (jload(DIR_FILE, {}) or {}).get("ts", 0)
+                if time.time() - last >= every:
+                    sync_all()
+        except Exception as e:  # noqa: BLE001
+            print("sync-loop:", e, flush=True)
+        time.sleep(30)
+
+
+def ldap_apply(group, nested=None):
+    """Pasang Group LDAP baru ke konfigurasi LDAP di Keycloak."""
+    su = load_setup()
+    if not su.get("ldap_url"):
+        raise ValueError("Simpan pengaturan LDAP dulu.")
+    nested = su.get("ldap_nested") if nested is None else nested
+    c = {"type": su.get("ldap_type", "ad"), "url": su["ldap_url"], "bind_dn": su["ldap_bind_dn"],
+         "users_dn": su["ldap_users_dn"],
+         "filter": ldap_build_filter(su.get("ldap_type", "ad"), group, bool(nested), su.get("ldap_filter", ""))}
+    kc_admin().ensure_ldap(c, su["ldap_bind_pw"])
+    su["ldap_group"] = group
+    save_setup(su)
+
+
+@app.route("/directory", methods=["GET", "POST"])
+@login_required
+def directory_page():
+    if request.method == "POST":
+        act = request.form.get("action")
+        val = request.form.get("value", "").strip()
+        try:
+            if act == "sync":
+                _bg_sync()
+                flash("Sinkron dijalankan. Muat ulang beberapa detik lagi.", "ok")
+            elif act == "interval":
+                n = int(request.form.get("sync_min", "5"))
+                if n not in SYNC_CHOICES:
+                    raise ValueError("Interval tidak valid")
+                su = load_setup()
+                su["sync_min"] = n
+                save_setup(su)
+                flash(f"Sinkron otomatis tiap {n} menit.", "ok")
+            elif act == "azure_group":
+                if not GUID_RE.match(val):
+                    raise ValueError("ID group Azure tidak valid")
+                su = load_setup()
+                if not su.get("azure_id"):
+                    raise ValueError("Atur login Microsoft dulu di Pengaturan.")
+                su["azure_group"] = val
+                save_setup(su)
+                _bg_sync()
+                flash("Group Azure dipakai. Sinkron dijalankan.", "ok")
+            elif act == "ldap_group":
+                if "=" not in val or len(val) > 300:
+                    raise ValueError("DN group tidak valid")
+                ldap_apply(val)
+                _bg_sync()
+                flash("Group LDAP dipakai. Sinkron dijalankan.", "ok")
+            else:
+                abort(400)
+        except requests.HTTPError as e:
+            flash(f"Keycloak menolak ({e.response.status_code}): {e.response.text[:150]}", "err")
+        except Exception as e:  # noqa: BLE001
+            flash(str(e)[:300], "err")
+        return redirect(url_for("directory_page"))
+    d = jload(DIR_FILE, {})
+    d = d if isinstance(d, dict) else {}
+    su = load_setup()
+    kcmap = {}
+    try:
+        for u in kc("GET", "/users", params={"max": 5000}).json():
+            kcmap[(u.get("email") or "").lower()] = u.get("enabled", True)
+    except Exception:  # noqa: BLE001
+        kcmap = None
+    srcs = []
+    for key, title, on, grp in (("azure", "Microsoft Entra ID (Azure)", bool(su.get("azure_id")), su.get("azure_group", "")),
+                                ("ldap", "LDAP / Active Directory", bool(su.get("ldap_url")), su.get("ldap_group", ""))):
+        sd = d.get(key) or {}
+        members = sd.get("members") or []
+        for m in members:
+            if kcmap is None:
+                m["vpn"] = "?"
+            elif m["email"] not in kcmap:
+                m["vpn"] = "belum"
+            else:
+                m["vpn"] = "aktif" if kcmap[m["email"]] else "nonaktif"
+        arg = "ap" if key == "azure" else "lp"
+        page, pg = paginate(members, request.args.get(arg))
+        srcs.append({"key": key, "title": title, "on": on, "group": grp, "sd": sd, "rows": page, "pg": pg,
+                     "arg": arg, "groups": sd.get("groups") or []})
+    q = {"ap": request.args.get("ap", 1), "lp": request.args.get("lp", 1)}
+    return render_template("directory.html", srcs=srcs, last=d.get("ts", 0), running=SYNC["running"],
+                           every=int(su.get("sync_min", 5)), choices=SYNC_CHOICES, q=q)
 
 
 # ---------- ubah port VPN ----------
@@ -805,6 +1241,14 @@ def load_prefs():
 
 def tz_off():
     return TZONES[load_prefs()["tz"]][1]
+
+
+def fmt_when(ts):
+    """Waktu lokal (zona waktu Pengaturan) untuk file export: 2026-12-14 09:39:43."""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(ts) + tz_off() * 3600)) if ts else ""
+    except (TypeError, ValueError, OverflowError):
+        return ""
 NONE_USERS = {"", "(none)", "none"}
 NONE_SEEN, PENDING = {}, []   # koneksi belum login
 RATES = {}          # kunci sesi -> {"ts","rx","tx","rxr","txr"}; kecepatan dalam bit/s
@@ -1140,6 +1584,66 @@ def _watch_loop():
 
 
 # ---------- user (Keycloak) ----------
+IDP_LABEL = {"google": "Gmail", "azure": "Entra ID"}
+
+
+def _idp_links():
+    """email -> alias IdP (google, azure) yang sudah ter-link di Keycloak (user pernah login lewat IdP itu)."""
+    out = {}
+    for alias in ("google", "azure"):
+        if not load_setup().get(alias + "_id"):
+            continue
+        try:
+            for u in kc("GET", "/users", params={"max": 1000, "idpAlias": alias}).json():
+                e = (u.get("email") or u.get("username") or "").lower()
+                if e and alias not in out.setdefault(e, []):
+                    out[e].append(alias)
+        except Exception as ex:  # noqa: BLE001
+            print("idp-links:", alias, ex, flush=True)
+    return out
+
+
+def user_source(u, rec, linked, configured):
+    """Sumber user sesuai metode login di Setup: Gmail, Entra ID, atau LDAP."""
+    if u.get("federationLink") or rec.get("src") == "ldap":
+        return "LDAP"
+    names = [IDP_LABEL[a] for a in ("google", "azure") if a in linked]
+    if rec.get("src") == "azure" and "Entra ID" not in names:
+        names.append("Entra ID")
+    if names:
+        return ", ".join(names)
+    if len(configured) == 1:   # belum pernah login, tapi hanya satu metode yang terpasang
+        return IDP_LABEL[configured[0]]
+    return "Belum login"
+
+
+def _users_rows():
+    rows, err = [], None
+    try:
+        rows = kc("GET", "/users", params={"max": 500}).json()
+    except Exception as e:  # noqa: BLE001
+        err = f"Tidak bisa membaca user dari Keycloak: {e}"
+    ex = load_exp()
+    now = time.time()
+    names = load_names()
+    lims = load_limits()
+    srcmap = load_src()
+    links = _idp_links() if rows else {}
+    su_ = load_setup()
+    configured = [a for a in ("google", "azure") if su_.get(a + "_id")]
+    for u in rows:
+        u["maxs"] = get_limit((u.get("email") or u.get("username") or ""), lims)
+        u["nama"] = names.get((u.get("email") or u.get("username") or "").lower(), "")
+        e = ex.get((u.get("email") or u.get("username") or "").lower())
+        u["exp"] = int(e["ts"]) if e else 0
+        u["expired"] = bool(e and e["ts"] <= now)
+        u["group"] = load_groups()["members"].get((u.get("email") or u.get("username") or "").lower(), "")
+        rec = srcmap.get((u.get("email") or u.get("username") or "").lower()) or {}
+        u["src"] = user_source(u, rec, links.get((u.get("email") or u.get("username") or "").lower(), []), configured)
+        u["off"] = bool(rec.get("off"))
+    return rows, err
+
+
 @app.route("/users", methods=["GET", "POST"])
 @login_required
 def users():
@@ -1246,22 +1750,7 @@ def users():
         except Exception as e:  # noqa: BLE001
             flash(str(e), "err")
         return redirect(url_for("users"))
-    rows, err = [], None
-    try:
-        rows = kc("GET", "/users", params={"max": 500}).json()
-    except Exception as e:  # noqa: BLE001
-        err = f"Tidak bisa membaca user dari Keycloak: {e}"
-    ex = load_exp()
-    now = time.time()
-    names = load_names()
-    lims = load_limits()
-    for u in rows:
-        u["maxs"] = get_limit((u.get("email") or u.get("username") or ""), lims)
-        u["nama"] = names.get((u.get("email") or u.get("username") or "").lower(), "")
-        e = ex.get((u.get("email") or u.get("username") or "").lower())
-        u["exp"] = int(e["ts"]) if e else 0
-        u["expired"] = bool(e and e["ts"] <= now)
-        u["group"] = load_groups()["members"].get((u.get("email") or u.get("username") or "").lower(), "")
+    rows, err = _users_rows()
     try:
         otp_on = bool(kc_admin().otp_enabled())
     except Exception:  # noqa: BLE001
@@ -1285,13 +1774,30 @@ def load_groups():
     return d
 
 
+MAX_DENY = 200
+
+
+def norm_net(s):
+    s = (s or "").strip()
+    try:
+        net = ipaddress.ip_network(s, strict=False)
+    except ValueError:
+        raise ValueError("IP atau CIDR tidak valid (contoh 203.0.113.5 atau 203.0.113.0/24)")
+    if net.version != 4:
+        raise ValueError("Hanya IPv4")
+    if net.prefixlen < 8:
+        raise ValueError("Prefix terlalu lebar, minimal /8")
+    return str(net)
+
+
 def group_allowed(g, st):
-    """Daftar (cidr, mask) route group yang masih ada di Mode Tunnel."""
+    """Daftar (cidr, mask) route group: subnet terpilih dari Mode Tunnel (yang masih ada)."""
     known = {r["cidr"]: r["mask"] for r in st["routes"]}
     sel = g.get("routes", [])
     if not sel:  # tidak ada yang dipilih = semua subnet terdaftar
         return list(known.items())
-    return [(c, known[c]) for c in sel if c in known]
+    out = [(c, known[c]) for c in sel if c in known]
+    return out
 
 
 def _write_if_changed(path, text):
@@ -1319,7 +1825,7 @@ def sync_acl():
         allowed = group_allowed(g, st)
         want.add(email)
         _write_if_changed(os.path.join(d1, email), ("".join(f"route = {m}\n" for _, m in allowed) or f"route = {DUMMY_ROUTE}\n") + "".join(f"no-route = {r['mask']}\n" for r in st.get("no_routes", [])))
-        _write_if_changed(os.path.join(d2, email), f"# group {gname}\n" + "".join(f"{c}\n" for c, _ in allowed) + "".join(f"{x}/32\n" for x in dns))
+        _write_if_changed(os.path.join(d2, email), f"# group {gname}\n" + "".join(f"!{c}\n" for c in g.get("deny", []) if re.fullmatch(r"[0-9./]+", c)) + "".join(f"{c}\n" for c, _ in allowed) + "".join(f"{x}/32\n" for x in dns))
     for d in (d1, d2):
         for fn in os.listdir(d):
             p = os.path.join(d, fn)
@@ -1380,6 +1886,20 @@ def groups():
                     else:
                         gd["groups"][name]["routes"] = [c for c in cur if c != cidr]
                     affected = {e for e, g in gd["members"].items() if g == name}
+                elif act in ("adddeny", "deldeny"):
+                    if name not in gd["groups"]:
+                        raise ValueError("Group tidak ditemukan")
+                    cur = gd["groups"][name].setdefault("deny", [])
+                    if act == "adddeny":
+                        net = norm_net(request.form.get("ip", ""))
+                        if net in cur:
+                            raise ValueError(f"{net} sudah ada di daftar Deny")
+                        if len(cur) >= MAX_DENY:
+                            raise ValueError(f"Maksimal {MAX_DENY} aturan Deny per group")
+                        cur.append(net)
+                    else:
+                        gd["groups"][name]["deny"] = [c for c in cur if c != request.form.get("ip", "").strip()]
+                    affected = {e for e, g in gd["members"].items() if g == name}
                 elif act == "assign":
                     email = request.form.get("email", "").strip().lower()
                     if not EMAIL_RE.match(email) or not SAFE_USER.match(email):
@@ -1409,7 +1929,7 @@ def groups():
     items = []
     for name, g in sorted(gd["groups"].items()):
         notes = {r["cidr"]: r.get("note", "") for r in st["routes"]}
-        items.append({"name": name, "routes": g.get("routes", []), "n": cnt.get(name, 0), "notes": notes,
+        items.append({"name": name, "routes": g.get("routes", []), "deny": g.get("deny", []), "n": cnt.get(name, 0), "notes": notes,
                       "avail": [r["cidr"] for r in st["routes"] if r["cidr"] not in g.get("routes", [])],
                       "missing": [c for c in g.get("routes", []) if c not in {r["cidr"] for r in st["routes"]}]})
     users_, err = [], None
@@ -1419,6 +1939,43 @@ def groups():
         err = f"Tidak bisa membaca user dari Keycloak: {e}"
     return render_template("groups.html", items=items, routes=st["routes"], users=users_, members=gd["members"],
                            groups=sorted(gd["groups"]), err=err)
+
+
+@app.route("/users/export.<fmt>", endpoint="users_export")
+@app.route("/groups/export.<fmt>", endpoint="groups_export")
+@login_required
+@admin_only
+def export_all(fmt):
+    """Satu file berisi tabel user (dengan group dan sumber) dan tabel group (anggota, ACL, Deny)."""
+    if fmt not in ("csv", "pdf"):
+        abort(404)
+    rows, err = _users_rows()
+    if err:
+        flash(err, "err")
+        return redirect(url_for("users"))
+    st, gd, names = load_state(), load_groups(), load_names()
+    urows = []
+    for u in sorted(rows, key=lambda x: (x.get("email") or x.get("username") or "").lower()):
+        em = u.get("email") or u.get("username") or ""
+        s_ = "kedaluwarsa" if u.get("expired") else ("aktif" if u.get("enabled") else ("nonaktif (keluar group)" if u.get("off") else "nonaktif"))
+        urows.append([u.get("nama", ""), em, u.get("src", ""), s_, u.get("group", "") or "-", u.get("maxs", ""),
+                      fmt_when(u["exp"]) if u.get("exp") else "tanpa batas"])
+    grows = []
+    for name, g in sorted(gd["groups"].items()):
+        mem = sorted(e for e, gn in gd["members"].items() if gn == name)
+        acl = ", ".join(c for c, _ in group_allowed(g, st)) or "tidak ada akses"
+        if not g.get("routes"):
+            acl = "semua subnet terdaftar: " + acl
+        grows.append([name, len(mem), acl, ", ".join(g.get("deny", [])) or "-",
+                      "; ".join((f"{names[e]} ({e})" if names.get(e) else e) for e in mem) or "-"])
+    now = time.time()
+    sections = [
+        {"title": f"Daftar user ({len(urows)})", "header": ["Nama", "Email", "Sumber", "Status", "Group", "Sesi maks", "Berlaku sampai"],
+         "rows": urows, "weights": [2, 3.2, 1.2, 1.6, 1.3, 0.9, 1.8], "nowrap": [5, 6]},
+        {"title": f"Daftar group ({len(grows)})", "header": ["Group", "Anggota", "ACL (route diizinkan)", "Deny", "Daftar anggota"],
+         "rows": grows, "weights": [1.3, 0.8, 3, 2.2, 5]}]
+    return xport.respond_multi(fmt, "user-group-vpn-" + time.strftime("%Y%m%d", time.gmtime(now + tz_off() * 3600)),
+                               "Laporan user dan group VPN", f"{len(urows)} user, {len(grows)} group, dibuat {fmt_when(now)}", sections)
 
 
 # ---------- admin GUI ----------
@@ -1525,7 +2082,7 @@ def service_status():
         out.append({"name": "VPN", "up": False, "detail": "container tidak ditemukan" if "NotFound" in type(e).__name__ else "tidak terbaca"})
     try:
         r = requests.get(f"{KC_URL}/realms/{KC_REALM}/.well-known/openid-configuration", timeout=2)
-        out.append({"name": "SSO", "up": r.status_code == 200, "detail": "login Google siap" if r.status_code == 200 else f"HTTP {r.status_code}"})
+        out.append({"name": "SSO", "up": r.status_code == 200, "detail": "login SSO siap" if r.status_code == 200 else f"HTTP {r.status_code}"})
     except Exception:  # noqa: BLE001
         out.append({"name": "SSO", "up": False, "detail": "tidak merespons"})
     _SVC.update(t=time.time(), v=out)
@@ -1566,23 +2123,100 @@ def sessions():
     return render_template("sessions.html", rows=rows, err=err, ap=ap, q={"ap": ap["page"]}, svc=service_status(), n_active=n_active)
 
 
+def _hist_filtered(fr, uq, now):
+    return [h for h in reversed(jload(HIST_FILE, [])) if h.get("end") is not None
+            and (fr["lo"] is None or day_key(h.get("start") or 0) >= fr["lo"])
+            and (fr["hi"] is None or day_key(h.get("start") or 0) <= fr["hi"])
+            and (not uq or (h.get("user") or "").lower() == uq)]
+
+
+def donut_data(top):
+    """Irisan donut dari top user: 8 user pertama berwarna (slot 1-8), sisanya digabung 'Lainnya' (abu-abu)."""
+    import math
+    tot = sum(t["secs"] for t in top)
+    if not tot:
+        return None
+    items = [(t["user"], t["secs"], t["rank"] if t["rank"] <= 8 else 0) for t in top[:8]]
+    rest = top[8:]
+    if rest:
+        items.append((f"Lainnya ({len(rest)} user)", sum(t["secs"] for t in rest), 0))
+    cx = cy = 100.0
+    R, r = 92.0, 58.0
+    ang, segs = -math.pi / 2, []
+    for label, secs, slot in items:
+        frac = secs / tot
+        if frac >= 0.9999:
+            path = (f"M{cx + R} {cy}A{R} {R} 0 1 1 {cx - R} {cy}A{R} {R} 0 1 1 {cx + R} {cy}Z"
+                    f"M{cx + r} {cy}A{r} {r} 0 1 0 {cx - r} {cy}A{r} {r} 0 1 0 {cx + r} {cy}Z")
+        else:
+            a2 = ang + frac * 2 * math.pi
+            lg = 1 if frac > 0.5 else 0
+            pts = [(cx + R * math.cos(ang), cy + R * math.sin(ang)), (cx + R * math.cos(a2), cy + R * math.sin(a2)),
+                   (cx + r * math.cos(a2), cy + r * math.sin(a2)), (cx + r * math.cos(ang), cy + r * math.sin(ang))]
+            path = (f"M{pts[0][0]:.2f} {pts[0][1]:.2f}A{R} {R} 0 {lg} 1 {pts[1][0]:.2f} {pts[1][1]:.2f}"
+                    f"L{pts[2][0]:.2f} {pts[2][1]:.2f}A{r} {r} 0 {lg} 0 {pts[3][0]:.2f} {pts[3][1]:.2f}Z")
+        ang += frac * 2 * math.pi
+        segs.append({"label": label, "slot": slot, "pct": round(frac * 100, 1), "dur": fmt_dur(secs), "path": path})
+    return {"segs": segs, "total": fmt_dur(tot)}
+
+
 @app.route("/logs")
 @login_required
 def logs():
     now = time.time()
     fr = parse_range(request.args, now)
-    hist = [h for h in reversed(jload(HIST_FILE, [])) if h.get("end") is not None
-            and (fr["lo"] is None or day_key(h.get("start") or 0) >= fr["lo"])
-            and (fr["hi"] is None or day_key(h.get("start") or 0) <= fr["hi"])]
+    uq = request.args.get("user", "").strip().lower()[:120]
+    users_in = sorted({(h.get("user") or "").lower() for h in jload(HIST_FILE, []) if h.get("user")})
+    hist = _hist_filtered(fr, uq, now)
     for h in hist:
         h["dur"] = fmt_dur((h["end"] or now) - (h["start"] or now))
         h["rx_h"], h["tx_h"] = fmt_bytes(parse_bytes(h.get("rx", 0))), fmt_bytes(parse_bytes(h.get("tx", 0)))
-    top = top_users(fr["rng"], now, lo=fr["lo"], hi=fr["hi"])
     hist, hp = paginate(hist, request.args.get("hp"))
-    q = {"rng": fr["rng"], "hp": hp["page"]}
+    q = {"rng": fr["rng"]}
     if fr["rng"] == "custom":
         q.update({"from": fr["frm"], "to": fr["to"]})
-    return render_template("logs.html", hist=hist, hp=hp, top=top, fr=fr, q=q)
+    if uq:
+        q["user"] = uq
+    qx = dict(q)
+    q["hp"] = hp["page"]
+    return render_template("logs.html", hist=hist, hp=hp, fr=fr, q=q, qx=qx, uq=uq, users_in=users_in)
+
+
+@app.route("/logs/top")
+@login_required
+def logs_top():
+    now = time.time()
+    fr = parse_range(request.args, now)
+    top = top_users(fr["rng"], now, lo=fr["lo"], hi=fr["hi"])
+    tot = sum(t["secs"] for t in top) or 1
+    for t in top:
+        t["pct"], t["slot"] = round(100 * t["secs"] / tot, 1), (t["rank"] if t["rank"] <= 8 else 0)
+    return render_template("logs_top.html", fr=fr, uq="", top=top, donut=donut_data(top))
+
+
+@app.route("/logs/export.<fmt>")
+@login_required
+@admin_only
+def logs_export(fmt):
+    if fmt not in ("csv", "pdf"):
+        abort(404)
+    now = time.time()
+    fr = parse_range(request.args, now)
+    uq = request.args.get("user", "").strip().lower()[:120]
+    names = load_names()
+    out = []
+    for h in _hist_filtered(fr, uq, now):
+        u = (h.get("user") or "")
+        dev = " ".join(x for x in (h.get("host") or "", h.get("ua") or "") if x)
+        out.append([names.get(u.lower(), ""), u, h.get("ip", ""), h.get("vpn_ip") or "-", dev or "-",
+                    fmt_when(h.get("start")), fmt_when(h.get("end")), fmt_dur((h["end"] or now) - (h["start"] or now)),
+                    fmt_bytes(parse_bytes(h.get("rx", 0))), fmt_bytes(parse_bytes(h.get("tx", 0)))])
+    sub = f"Rentang: {fr['label']}" + (f" ({fr['frm'] or '...'} sampai {fr['to'] or 'sekarang'})" if fr["rng"] == "custom" else "")
+    sub += (f", user: {uq}" if uq else ", semua user") + f", {len(out)} baris, dibuat {fmt_when(now)}"
+    return xport.respond(fmt, "riwayat-login-" + time.strftime("%Y%m%d", time.gmtime(now + tz_off() * 3600)),
+                         "Riwayat login VPN", sub,
+                         ["Nama", "Email", "IP publik", "IP VPN", "Perangkat", "Mulai", "Selesai", "Durasi", "Trafik rx", "Trafik tx"], out,
+                         [24, 40, 24, 27, 40, 28, 28, 24, 19, 19], nowrap=[2, 3, 5, 6, 7, 8, 9])
 
 
 @app.route("/blacklist", methods=["GET", "POST"])
@@ -1757,8 +2391,11 @@ def run_setup(rebuild):
             raise RuntimeError(f"Keycloak belum siap / login admin gagal: {last}")
         _step("Hubungkan ke Keycloak", login_kc)
         _step("Buat realm", k.ensure_realm)
-        _step("Login Google", lambda: k.ensure_google(su["google_id"], su["google_secret"]))
-        _step("Login langsung ke Google", k.ensure_auto_redirect)
+        if su.get("google_id") and su.get("google_secret"):
+            _step("Login Google", lambda: k.ensure_google(su["google_id"], su["google_secret"]))
+        else:
+            _step("Login Google", lambda: "dilewati (isi nanti di menu Setup)")
+        _step("Tampilan halaman login", k.sync_login_mode)
         _step("Paksa login ulang", k.ensure_reauth)
         _step("Klien SAML untuk ocserv", lambda: k.ensure_saml_client(su["vpn_host"], su.get("vpn_port", 10433)))
 
@@ -1836,6 +2473,23 @@ def panduan_google():
                      mimetype="application/pdf", download_name="panduan-google-cloud.pdf")
 
 
+def _pdf_panduan(fn):
+    return send_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", fn),
+                     mimetype="application/pdf", download_name=fn)
+
+
+@app.route("/setup/panduan-entra")
+@login_required
+def panduan_entra():
+    return _pdf_panduan("panduan-entra-id.pdf")
+
+
+@app.route("/setup/panduan-ldap")
+@login_required
+def panduan_ldap():
+    return _pdf_panduan("panduan-ldap.pdf")
+
+
 @app.route("/setup/config", methods=["GET", "POST"])
 @login_required
 def setup_config():
@@ -1854,13 +2508,13 @@ def setup_config():
                 raise ValueError("Port tidak valid")
             gid = request.form.get("google_id", "").strip()
             gsec = request.form.get("google_secret", "").strip() or su.get("google_secret", "")
-            if not gid or not gsec:
-                raise ValueError("Google Client ID dan Secret wajib diisi")
+            if bool(gid) != bool(gsec):
+                raise ValueError("Google: isi Client ID dan Secret keduanya, atau kosongkan keduanya (bisa diisi nanti di Pengaturan).")
             emails = list(dict.fromkeys(e.strip().lower() for e in re.split(r"[\s,;]+", request.form.get("emails", "")) if e.strip()))
             for e in emails:
                 if not EMAIL_RE.match(e):
                     raise ValueError(f"Email tidak valid: {e}")
-            if not emails and not su.get("emails"):
+            if gid and not emails and not su.get("emails"):
                 raise ValueError("Isi minimal satu email user.")
             cp, kp = request.form.get("cert_pem", "").strip(), request.form.get("key_pem", "").strip()
             if bool(cp) != bool(kp):
@@ -1942,7 +2596,7 @@ def backup():
                 p = parse_route(r["cidr"])
                 p["note"] = str(r.get("note", ""))[:80]
                 new["no_routes"].append(p)
-            save_apply(new, "Pengaturan dipulihkan")
+            save_apply(new, "Restore berhasil")
         except Exception as e:  # noqa: BLE001
             flash(f"File tidak valid: {e}", "err")
         return redirect(url_for("settings"))
@@ -1995,3 +2649,4 @@ def _reauth_once():
 threading.Thread(target=_reauth_once, daemon=True).start()
 threading.Thread(target=_renew_loop, daemon=True).start()
 threading.Thread(target=_watch_loop, daemon=True).start()
+threading.Thread(target=_sync_loop, daemon=True).start()

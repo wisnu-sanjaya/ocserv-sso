@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% from "_utabs.html" import utabs %}{% from "_pager.html" import pager %}{% block body %}
+<div class="card"><h1>Direktori</h1>{{ utabs('directory') }}
+<p class="m">Daftar user dan group dari Azure dan LDAP. Anggota group yang dipilih otomatis menjadi user VPN. User yang keluar dari group dinonaktifkan dan sesinya diputus.</p>
+<form method="post" class="f"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<button name="action" value="sync"{% if running %} disabled{% endif %}>{{ 'Sedang sinkron...' if running else 'Sinkron sekarang' }}</button>
+<span class="m">Terakhir: {% if last %}<span class="ts" data-ts="{{ last }}"></span>{% else %}belum pernah{% endif %}</span></form>
+<form method="post" class="f" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="interval">
+<span class="m">Sinkron otomatis tiap</span><select name="sync_min" onchange="this.form.submit()">{% for n in choices %}<option value="{{ n }}"{% if n==every %} selected{% endif %}>{{ n }} menit</option>{% endfor %}</select></form></div>
+{% for s in srcs %}<div class="card"><h2>{{ s.title }}</h2>
+{% if not s.on %}<p class="m">Belum diatur. Isi di menu Setup.</p>
+{% else %}
+{% if s.sd.err %}<div class="fl err">{{ s.sd.err }}</div>{% endif %}
+{% if s.sd.stats %}<p class="m">Sinkron terakhir: {{ s.sd.stats.baru }} baru, {{ s.sd.stats.aktif }} diaktifkan lagi, {{ s.sd.stats.nonaktif }} dinonaktifkan.</p>{% endif %}
+<p><b>Group dipakai:</b> {% if s.group %}<code>{{ s.group }}</code>{% else %}<span class="m">belum dipilih{% if s.key=='ldap' %} (semua user di Users DN){% else %} (user tidak didaftarkan otomatis){% endif %}</span>{% endif %}</p>
+<h3>Group</h3>
+{% if s.groups %}<div class="tw"><table class="nw"><tr><th>Nama</th><th>{{ 'ID' if s.key=='azure' else 'DN' }}</th><th></th></tr>
+{% for g in s.groups[:200] %}{% set gv = g.id if s.key=='azure' else g.dn %}<tr><td data-l="Nama">{{ g.name }}</td><td data-l="{{ 'ID' if s.key=='azure' else 'DN' }}"><code>{{ gv }}</code></td>
+<td>{% if gv == s.group %}<b>dipakai</b>{% else %}<form method="post" class="i"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="{{ s.key }}_group"><input type="hidden" name="value" value="{{ gv }}"><button class="l" onclick="return confirm('Pakai group ini? Anggotanya akan disinkron jadi user VPN.')">Pakai</button></form>{% endif %}</td></tr>{% endfor %}</table></div>
+{% if s.groups|length > 200 %}<p class="m">Menampilkan 200 dari {{ s.groups|length }} group.</p>{% endif %}
+{% elif s.sd.groups_err %}<p class="m">Daftar group tidak terbaca: {{ s.sd.groups_err }}</p>
+{% else %}<p class="m">Belum ada data. Klik Sinkron sekarang.</p>{% endif %}
+<h3>User</h3>
+{% if s.rows %}<div class="tw"><table class="nw"><tr><th>Nama</th><th>Email</th>{% if s.key=='ldap' %}<th>Akun</th>{% endif %}<th>Di VPN</th></tr>
+{% for m in s.rows %}<tr><td data-l="Nama">{{ m.name }}</td><td data-l="Email">{{ m.email }}</td>{% if s.key=='ldap' %}<td data-l="Akun">{{ m.account or '-' }}</td>{% endif %}
+<td data-l="Di VPN">{% if not m.enabled %}<span style="color:var(--r)">akun nonaktif di sumber</span>{% elif m.vpn=='aktif' %}<span style="color:var(--g)">aktif</span>{% elif m.vpn=='nonaktif' %}<span style="color:var(--r)">nonaktif</span>{% elif m.vpn=='belum' %}<span class="m">belum (muncul setelah sinkron{% if s.key=='ldap' %} atau login pertama{% endif %})</span>{% else %}?{% endif %}</td></tr>{% endfor %}</table></div>
+{{ pager(s.pg, s.arg, q, 'directory_page') }}
+{% else %}<p class="m">{% if s.group or s.key=='ldap' %}Belum ada data user. Klik Sinkron sekarang.{% else %}Pilih group dulu supaya anggotanya tampil di sini.{% endif %}</p>{% endif %}
+{% endif %}</div>{% endfor %}
+{% if running %}<script>setTimeout(function(){location.reload()},3000)</script>{% endif %}
+{% endblock %}

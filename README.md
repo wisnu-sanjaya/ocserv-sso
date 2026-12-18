@@ -1,13 +1,13 @@
 # ocserv-sso
 
-VPN **OpenConnect (ocserv)** dengan login **Google** lewat **Keycloak (SAML)**, lengkap dengan GUI admin berbahasa Indonesia. Hanya email yang didaftarkan admin yang bisa masuk. Semua setup lewat wizard di browser, tanpa edit file konfigurasi.
+VPN **OpenConnect (ocserv)** dengan login **Google**, **Microsoft (Entra ID)**, atau **LDAP / Active Directory** lewat **Keycloak (SAML)**, lengkap dengan GUI admin berbahasa Indonesia. Hanya email yang didaftarkan admin yang bisa masuk. Semua setup lewat wizard di browser, tanpa edit file konfigurasi.
 
 ## Isi paket
 
 | Komponen | Fungsi |
 |---|---|
 | **ocserv** (fork `wisnu-sanjaya/ocserv-vpn`, `--enable-saml-auth`) | Server VPN, kompatibel Cisco Secure Client dan OpenConnect |
-| **Keycloak 26 + PostgreSQL 16** | Broker SAML ke Google, daftar user, sesi SSO |
+| **Keycloak 26 + PostgreSQL 16** | Broker SAML ke Google / Microsoft, federasi LDAP, daftar user, sesi SSO |
 | **vpn-admin** (Flask + gunicorn) | GUI admin: wizard, user, group, sesi, log, blacklist |
 | **NPM** (milikmu sendiri, terpisah) | HTTPS untuk domain GUI dan domain SSO |
 
@@ -16,18 +16,18 @@ VPN **OpenConnect (ocserv)** dengan login **Google** lewat **Keycloak (SAML)**, 
 - **Dashboard**: status VPN dan SSO (up/down, lama aktif), jumlah dan daftar sesi aktif, tombol Putuskan.
 - **Mode Tunnel**: Full Tunnel atau Split Tunnel (hanya subnet terdaftar), daftar pengecualian IP (`no-route`), perubahan langsung diterapkan.
 - **Users**: tambah user (nama, Gmail, group, masa berlaku), batas **sesi bersamaan per user** (default 1), nonaktifkan atau hapus, **OTP Authenticator** opsional tiap login, Reset OTP.
-- **Group dan ACL**: group menentukan subnet yang boleh diakses; firewall di container menolak tujuan lain.
+- **Group dan ACL**: group menentukan subnet yang boleh diakses (pilih dari Mode Tunnel); firewall di container menolak tujuan lain. Tiap group juga punya daftar **Deny** (satu IP `/32` atau subnet `/25`, `/24`, dst; prefix minimal `/8`) yang selalu diblokir walau masuk dalam route yang diizinkan.
 - **Admin GUI banyak user**: peran Admin dan Viewer, log aktivitas admin.
-- **Blacklist IP**: IP atau CIDR diblokir di dalam container ocserv, sesi aktif langsung diputus.
-- **Log**: riwayat login (IP publik, IP VPN, perangkat, trafik), Top 10 user berdasarkan lama terhubung, filter tanggal.
-- **Pengaturan**: DNS, subnet klien, auto-login ulang, ganti port VPN, backup dan pulihkan, zona waktu, tema dan warna.
+- **Log, tab Blacklist IP**: IP atau CIDR diblokir di dalam container ocserv, sesi aktif langsung diputus.
+- **Log**: riwayat login (IP publik, IP VPN, perangkat, trafik) dengan filter tanggal dan filter user, tab **Top login** berisi Top 10 user berdasarkan lama terhubung (tabel dan donut). Tombol **Unduh CSV/PDF** di menu Users menghasilkan satu file berisi tabel user (sumber Gmail, Entra ID, atau LDAP, status, group) dan tabel group (anggota, ACL, Deny). Riwayat login (sesuai filter) juga bisa diunduh. Khusus admin.
+- **Pengaturan**: DNS, subnet klien, auto-login ulang, ganti port VPN, backup dan restore, zona waktu, tema dan warna.
 - Sertifikat self-signed atau dari NPM (Let's Encrypt, diperbarui otomatis).
 
 ## Persiapan
 
 - Server Linux dengan akses root. Docker dipasang otomatis bila belum ada.
 - Dua domain yang mengarah ke NPM: satu untuk **SSO** (contoh `sso.domainkamu.com`) dan satu untuk **GUI** (contoh `vpnadmin.domainkamu.com`). Satu host untuk **VPN** (contoh `vpn.domainkamu.com`) yang mengarah langsung ke server.
-- Akun Google untuk membuat OAuth Client ID (gratis, lihat bagian Google di bawah).
+- Minimal satu metode login: akun Google (OAuth Client ID, gratis, lihat bagian Google di bawah), App registration Microsoft Entra ID, atau server LDAP/AD. Boleh diisi nanti di Pengaturan.
 - Port VPN (default **10433 TCP dan UDP**) dibuka di firewall dan NAT ke server.
 
 ## Install
@@ -69,17 +69,38 @@ Domain SSO wajib berupa domain (Google menolak redirect ke IP). Batasi akses por
    `https://DOMAIN-SSO/realms/vpn/broker/google/endpoint` (wizard menampilkan nilai yang tepat).
 4. Salin Client ID dan Client secret ke wizard.
 
-Mode **Testing**: hanya akun di **Audience, Test users** yang bisa login (maksimal 100), jadi tiap user baru didaftarkan juga di sana. Setelah **Publish app** (Audience), cukup mendaftarkan user di GUI. Scope yang dipakai hanya `openid email profile`. Panduan bergambar ada di halaman Setup GUI.
+Mode **Testing**: hanya akun di **Audience, Test users** yang bisa login (maksimal 100), jadi tiap user baru didaftarkan juga di sana. Setelah **Publish app** (Audience), cukup mendaftarkan user di GUI. Scope yang dipakai hanya `openid email profile`. Panduan bergambar ada di menu SSO di GUI.
 
 ## Wizard (browser)
 
 Buka `https://vpnadmin.domainkamu.com` (atau `http://IP-SERVER:8444` dari LAN):
 
 1. Masukkan token setup dan buat password admin.
-2. Isi domain SSO, host VPN, port VPN, Google Client ID dan Secret, email user awal, serta sertifikat (opsional).
+2. Isi domain SSO, host VPN, port VPN, serta sertifikat (opsional). Google Client ID dan Secret dan email user awal boleh dikosongkan.
 3. Klik **Jalankan setup**. Realm, login Google, klien SAML, user, dan container ocserv dibuat otomatis. Aman diulang.
 
-Klien VPN: OpenConnect atau Cisco Secure Client ke `host-vpn:10433`, login lewat Google.
+Klien VPN: OpenConnect atau Cisco Secure Client ke `host-vpn:10433`, login lewat metode yang aktif.
+
+## Metode login (menu SSO)
+
+Menu **SSO** punya tab Google, Entra ID, dan LDAP yang memasang Google, Microsoft, dan LDAP langsung ke Keycloak, tanpa menyentuh console Keycloak.
+
+- Satu metode aktif tanpa LDAP: klien langsung diteruskan ke metode itu. Lebih dari satu: muncul halaman login Keycloak (tombol Google/Microsoft dan form username-password untuk LDAP).
+- **Microsoft**: buat App registration (Web) dengan Redirect URI `https://DOMAIN-SSO/realms/vpn/broker/azure/endpoint`, lalu isi Tenant ID, Client ID, dan Client secret. Token harus memuat claim `email`.
+- **LDAP / AD**: isi alamat (`ldap://` atau `ldaps://`), Bind DN dan password, dan Users DN (boleh root domain). Isi **Group LDAP** (DN group) agar hanya anggota group itu yang bisa masuk; centang "group bertingkat" untuk anggota nested di Active Directory. **Filter tambahan** opsional, misalnya `(department=IT)`. Pakai **Tes koneksi**, **Simpan**, lalu **Sinkron user** supaya user tampil di menu Users. Setiap user wajib punya atribut `mail`.
+- Untuk Google dan Microsoft, user wajib didaftarkan di menu Users (email terdaftar). Untuk LDAP, siapa yang boleh masuk ditentukan oleh Users DN, Group LDAP, dan filter tambahan.
+- OTP Authenticator berlaku untuk Google dan Microsoft, tidak untuk LDAP.
+
+## Direktori dan sinkron otomatis
+
+Menu **Users, Direktori** menampilkan group dan user dari Azure dan LDAP dalam bentuk tabel.
+
+- **Azure**: di App registration tambahkan permission **Application** `User.Read.All` dan `Group.Read.All`, lalu **Grant admin consent** (tersedia di Entra ID Free). Pilih group (tombol Pakai, atau isi Object ID di Pengaturan).
+- **LDAP**: pilih group dari daftar (tombol Pakai) atau isi di Pengaturan.
+- Sinkron berjalan otomatis (default tiap 5 menit, bisa diubah) dan lewat tombol **Sinkron sekarang**. Anggota group otomatis menjadi user VPN, tanpa menu Tambah.
+- User yang keluar dari group (atau akunnya dinonaktifkan di sumber) otomatis **dinonaktifkan** dan sesinya diputus. Bila masuk group lagi, diaktifkan kembali.
+- User manual (menu Tambah) tidak pernah diubah oleh sinkron. Kolom **Sumber** di Users menandai Manual, Azure, atau LDAP.
+- Bila daftar anggota tiba-tiba kosong (misalnya permission dicabut), sinkron dibatalkan supaya tidak menonaktifkan semua user.
 
 ## Update
 
@@ -120,7 +141,7 @@ git pull            # atau ganti file dari zip
 
 ## Backup
 
-Menu **Pengaturan** menyediakan unduh dan pulihkan setelan (JSON). Untuk backup penuh jalankan `./backup.sh` (dump database Keycloak) dan arsipkan `vpn-admin-data`, `ocserv-config`, dan `.env`.
+Menu **Pengaturan** menyediakan **Backup** (unduh setelan jaringan sebagai JSON) dan **Restore** (unggah JSON itu). Untuk backup penuh jalankan `./backup.sh` (dump database Keycloak) dan arsipkan `vpn-admin-data`, `ocserv-config`, dan `.env`.
 
 ## Masalah umum
 

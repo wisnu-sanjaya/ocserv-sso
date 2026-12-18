@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% from "_uc.html" import ucell %}{% from "_logrange.html" import logrange %}{% block body %}
+<style>.dnw{display:flex;gap:18px;flex-wrap:wrap;align-items:center;--s0:#9ca3af;--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647}
+:root[data-theme=dark] .dnw{--s0:#6b7280;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .dnw{--s0:#6b7280;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263}}
+.dnw svg{width:200px;height:200px;flex:none;margin:0 auto}.dn1{font:600 17px system-ui,sans-serif;fill:var(--t)}.dn2{font:12px system-ui,sans-serif;fill:var(--m)}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}</style>
+{{ logrange('logs_top', fr, uq, role) }}
+<div class="card"><h2>Top 10 user berdasarkan lama terhubung <span class="m">({{ fr.label }})</span></h2>
+{% if top %}<div class="dnw">
+<svg viewBox="0 0 200 200" role="img" aria-label="Porsi lama terhubung 10 user teratas">{% for s in donut.segs %}<path d="{{ s.path }}" fill="var(--s{{ s.slot }})" fill-rule="evenodd" stroke="var(--c)" stroke-width="2"><title>{{ nm(s.label) or s.label }}: {{ s.dur }} ({{ s.pct }}%)</title></path>{% endfor %}<text x="100" y="98" text-anchor="middle" class="dn1">{{ donut.total }}</text><text x="100" y="118" text-anchor="middle" class="dn2">total 10 user</text></svg>
+<div class="tw" style="flex:1;min-width:280px"><table class="nw"><tr><th>#</th><th>User</th><th>Total durasi</th><th>Porsi</th></tr>
+{% for t in top %}<tr><td data-l="Peringkat"><span class="dot" style="background:var(--s{{ t.slot }})"></span>{{ t.rank }}</td><td data-l="User">{{ ucell(t.user) }}</td><td data-l="Total durasi">{{ t.dur }}</td><td data-l="Porsi">{{ t.pct }}%</td></tr>{% endfor %}</table></div></div>
+{% else %}<p class="m">Belum ada data untuk rentang ini.</p>{% endif %}
+<p class="m">Porsi dihitung dari total 10 user teratas. User peringkat 9 dan 10 digabung sebagai abu-abu di donut. Dihitung sejak fitur ini aktif; sesi yang terputus-putus dijumlahkan.</p></div>
+{% endblock %}

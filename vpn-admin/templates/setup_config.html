@@ -1,18 +1,19 @@
-{% extends "base.html" %}{% block body %}
-<div class="card"><h1>Setup: isi data</h1>
+{% extends "base.html" %}{% from "_stabs.html" import stabs %}{% block body %}
+<div class="card"><h1>Setup: isi data</h1>{% if su.get('done') %}{{ stabs('domain') }}{% endif %}
 <p class="m">Langkah 1 dari 2. Semua dikonfigurasi otomatis setelah ini, tanpa edit file.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ csrf_token }}">
 <h2>Domain</h2>
 <p>Domain SSO (wajib domain, lewat NPM ke port 18080)<br><input name="sso_domain" value="{{ su.get('sso_domain','') }}" placeholder="sso.domainkamu.com" required style="width:100%"></p>
 <p>Host VPN (domain/IP publik yang dituju klien, tanpa port)<br><input name="vpn_host" value="{{ su.get('vpn_host','') }}" placeholder="vpn.domainkamu.com" required style="width:100%"></p>
 <p>Port VPN (TCP+UDP)<br><input name="vpn_port" type="number" value="{{ su.get('vpn_port',10433) }}" min="1" max="65535"></p>
-<h2>Google login</h2>
+<h2>Google login (opsional)</h2>
+<p class="m">Boleh dikosongkan. Google, Microsoft, dan LDAP bisa diatur nanti di menu Setup.</p>
 <p><a class="b" href="{{ url_for('panduan_google') }}" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:8px;background:var(--a);color:#fff;text-decoration:none">Panduan Google Cloud Console (PDF)</a> <span class="m">cara membuat Client ID dan Secret, langkah demi langkah</span></p>
 <div class="warn">Di Google Cloud Console (APIs &amp; Services, Credentials, OAuth client ID, Web application) isi
 <b>Authorized redirect URI</b>:<br><code id="ru">https://{{ su.get('sso_domain') or 'DOMAIN-SSO' }}/realms/vpn/broker/google/endpoint</code></div>
-<p>Client ID<br><input name="google_id" value="{{ su.get('google_id','') }}" required style="width:100%"></p>
-<p>Client Secret<br><input type="password" name="google_secret" placeholder="{{ 'tersimpan, kosongkan jika tidak diubah' if su.get('google_secret') else '' }}" {{ '' if su.get('google_secret') else 'required' }} style="width:100%"></p>
-<h2>User VPN awal (email Gmail)</h2>
+<p>Client ID<br><input name="google_id" value="{{ su.get('google_id','') }}" style="width:100%"></p>
+<p>Client Secret<br><input type="password" name="google_secret" placeholder="{{ 'tersimpan, kosongkan jika tidak diubah' if su.get('google_secret') else '' }}" style="width:100%"></p>
+<h2>User VPN awal (email Gmail, opsional)</h2>
 <p><textarea name="emails" rows="4" placeholder="satu email per baris" style="width:100%;padding:8px;background:var(--bg);color:var(--t);border:1px solid var(--b);border-radius:6px">{{ (su.get('emails') or [])|join('\n') }}</textarea><br><span class="m">User lain bisa ditambah nanti di menu User.</span></p>
 <h2>Sertifikat VPN (opsional)</h2>
 <p>Ambil dari NPM (Let's Encrypt, diperbarui otomatis)<br><select name="npm_cert" style="width:100%"><option value="">Tidak dipakai</option>{% for c in npm_certs %}<option value="{{ c.name }}" {{ 'selected' if su.get('npm_cert') == c.name else '' }}>{{ c.name }}: {{ c.names|join(', ') }} (sampai {{ c.expires }})</option>{% endfor %}</select>
