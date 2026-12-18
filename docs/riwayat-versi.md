@@ -244,3 +244,9 @@ Jika versi tidak berubah setelah update: pastikan `unzip -o ocserv-sso.zip -x .e
 - v2.16.2: Nama kolom Blok IP di Group diganti menjadi Deny (tabel, tombol, export).
 - v2.16.3: Top 10 user pindah ke tab sendiri bernama Top login (di samping Riwayat login). Tombol Unduh pengaturan (JSON) jadi Backup, Pulihkan jadi Restore.
 - v2.16.4: menu Setup diganti nama SSO, route bebas di Group dihapus, teks di halaman Users jadi 3 baris.
+- v2.16.5: README, bagian Masalah umum: klien Cisco gagal konek setelah ocserv restart (quit app client lalu buka lagi).
+- v2.17.0: kartu Restart ocserv di Pengaturan (status, lama menyala, jumlah user konek, tombol dengan konfirmasi, tercatat di audit). Kartu Zona waktu dan format tanggal dibuat horizontal.
+- v2.17.1: teks 'Quit total' diganti 'quit app client lalu buka lagi' (README, kartu Restart, pesan setelah restart).
+- v2.17.2: notifikasi restart ocserv tampil di tengah layar (popup dengan tombol OK, hilang otomatis 12 detik).
+- v2.17.3: kartu Restart ocserv jadi Restart Server, tombolnya cukup Restart.
+- v2.17.4: konfirmasi Restart Server memakai dialog di tengah layar (bukan dialog bawaan browser di atas).

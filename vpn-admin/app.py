@@ -34,7 +34,7 @@ KC_ADMIN_PASSWORD = os.environ.get("KC_ADMIN_PASSWORD", "")
 HOST_DIR = os.environ.get("HOST_DIR", "").rstrip("/")
 BUILD_DIR = os.environ.get("OCSERV_BUILD_DIR", "/ocserv-build")
 IMAGE = "ocserv-saml:local"
-APP_VERSION = "2.16.4"
+APP_VERSION = "2.17.4"
 
 
 def _read(path, default=""):
@@ -569,7 +569,7 @@ def settings():
         except Exception as e:  # noqa: BLE001
             flash(str(e), "err")
         return redirect(url_for("settings"))
-    return render_template("settings.html", st=st, tzones=TZONES, datefmts=DATEFMTS, su=load_setup())
+    return render_template("settings.html", st=st, tzones=TZONES, datefmts=DATEFMTS, su=load_setup(), ocs=ocserv_state())
 
 
 # ---------- metode login (Google, Microsoft Entra ID, LDAP) ----------
@@ -1095,6 +1095,44 @@ def vpn_port():
         except Exception as e:  # noqa: BLE001
             flash(str(e)[:400], "err")
         return redirect(url_for("settings"))
+    return redirect(url_for("settings"))
+
+
+RESTART_LOCK = threading.Lock()
+
+
+def ocserv_state():
+    """Status container ocserv untuk kartu Restart di Pengaturan."""
+    try:
+        c = docker_client().containers.get(OCSERV)
+        c.reload()
+        up = c.status == "running"
+        det = _uptime(c.attrs.get("State", {}).get("StartedAt", "")) if up else ""
+        try:
+            n = len(active_sessions()) if up else 0
+        except Exception:  # noqa: BLE001
+            n = None
+        return {"up": up, "status": c.status, "uptime": det.strip(), "n": n}
+    except Exception as e:  # noqa: BLE001
+        return {"up": False, "status": "tidak ditemukan" if "NotFound" in type(e).__name__ else "tidak terbaca", "uptime": "", "n": None}
+
+
+@app.route("/ocserv/restart", methods=["POST"])
+@login_required
+def ocserv_restart():
+    if not RESTART_LOCK.acquire(blocking=False):
+        flash("Restart sedang berjalan.", "errm")
+        return redirect(url_for("settings"))
+    try:
+        docker_client().containers.get(OCSERV).restart(timeout=10)
+        _wait_ocserv_running()
+        _SVC["t"] = 0
+        flash("Server VPN di-restart dan sudah berjalan. Klien yang terputus bisa Connect ulang setelah sekitar 30 detik "
+              "(jika klien Cisco masih error, quit app client lalu buka lagi).", "okm")
+    except Exception as e:  # noqa: BLE001
+        flash(f"Restart gagal: {str(e)[:300]}", "errm")
+    finally:
+        RESTART_LOCK.release()
     return redirect(url_for("settings"))
 
 

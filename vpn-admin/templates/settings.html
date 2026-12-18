@@ -17,10 +17,15 @@
 <p><a href="{{ url_for('backup_download') }}"><button type="button">Backup</button></a></p>
 <form method="post" action="{{ url_for('backup') }}" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf_token }}"><input type="file" name="file" accept=".json" required> <button class="o">Restore</button></form>
 </div>
+<div class="card"><h2>Restart Server</h2>
+<p class="m">Status: <b>{% if ocs.up %}jalan{% else %}{{ ocs.status }}{% endif %}</b>{% if ocs.uptime %}, menyala {{ ocs.uptime }}{% endif %}{% if ocs.n is not none %}, user konek: <b>{{ ocs.n }}</b>{% endif %}</p>
+<form method="post" action="{{ url_for('ocserv_restart') }}" id="rsf"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button type="button" class="o" onclick="document.getElementById('rsm').style.display='flex'">Restart</button></form>
+<div class="mid" id="rsm" style="display:none" onclick="if(event.target===this)this.style.display='none'"><div class="fl err" role="alertdialog" aria-labelledby="rst"><b id="rst">Restart server VPN?</b><p style="margin:8px 0 0">{% if ocs.n %}{{ ocs.n }} user yang sedang konek akan terputus.{% else %}Klien yang sedang konek akan terputus beberapa detik.{% endif %}</p><p><button type="button" class="l" onclick="document.getElementById('rsm').style.display='none'">Batal</button> <button type="submit" form="rsf" class="o">Restart</button></p></div></div>
+<p class="m">Klien terputus beberapa detik. Setelah itu Connect ulang; jika klien Cisco masih error, quit app client lalu buka lagi.</p></div>
 <div class="card"><h2>Zona waktu dan format tanggal</h2>
-<form method="post" action="{{ url_for('prefs') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}">
-<p>Zona waktu<br><select name="tz">{% for k,v in tzones.items() %}<option value="{{ k }}"{% if prefs.tz==k %} selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select></p>
-<p>Format tanggal<br><select name="datefmt">{% for k,v in datefmts.items() %}<option value="{{ k }}"{% if prefs.datefmt==k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></p>
-<p>Format jam<br><select name="h24"><option value="1"{% if prefs.h24 %} selected{% endif %}>24 jam (14:50)</option><option value="0"{% if not prefs.h24 %} selected{% endif %}>12 jam (2:50 PM)</option></select></p>
+<form method="post" action="{{ url_for('prefs') }}" class="f" style="align-items:flex-end"><input type="hidden" name="csrf" value="{{ csrf_token }}">
+<label class="m">Zona waktu<br><select name="tz">{% for k,v in tzones.items() %}<option value="{{ k }}"{% if prefs.tz==k %} selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select></label>
+<label class="m">Format tanggal<br><select name="datefmt">{% for k,v in datefmts.items() %}<option value="{{ k }}"{% if prefs.datefmt==k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+<label class="m">Format jam<br><select name="h24"><option value="1"{% if prefs.h24 %} selected{% endif %}>24 jam (14:50)</option><option value="0"{% if not prefs.h24 %} selected{% endif %}>12 jam (2:50 PM)</option></select></label>
 <button>Simpan</button></form>
 <p class="m">Berlaku untuk semua tanggal dan jam di GUI, dan batas hari pada Top 10.</p></div>{% endblock %}

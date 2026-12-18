@@ -20,7 +20,7 @@ VPN **OpenConnect (ocserv)** dengan login **Google**, **Microsoft (Entra ID)**, 
 - **Admin GUI banyak user**: peran Admin dan Viewer, log aktivitas admin.
 - **Log, tab Blacklist IP**: IP atau CIDR diblokir di dalam container ocserv, sesi aktif langsung diputus.
 - **Log**: riwayat login (IP publik, IP VPN, perangkat, trafik) dengan filter tanggal dan filter user, tab **Top login** berisi Top 10 user berdasarkan lama terhubung (tabel dan donut). Tombol **Unduh CSV/PDF** di menu Users menghasilkan satu file berisi tabel user (sumber Gmail, Entra ID, atau LDAP, status, group) dan tabel group (anggota, ACL, Deny). Riwayat login (sesuai filter) juga bisa diunduh. Khusus admin.
-- **Pengaturan**: DNS, subnet klien, auto-login ulang, ganti port VPN, backup dan restore, zona waktu, tema dan warna.
+- **Pengaturan**: DNS, subnet klien, auto-login ulang, ganti port VPN, backup dan restore, **Restart Server** (status, lama menyala, jumlah user, tombol restart), zona waktu, tema dan warna.
 - Sertifikat self-signed atau dari NPM (Let's Encrypt, diperbarui otomatis).
 
 ## Persiapan
@@ -152,6 +152,7 @@ Menu **Pengaturan** menyediakan **Backup** (unduh setelan jaringan sebagai JSON)
 | SAML gagal HTTP 401, log `lasso_query_sign ... rsa` | Kunci SAML harus RSA. Dipakai otomatis (`sp-cert.pem`), jalankan `update.sh` |
 | Konek langsung masuk tanpa login | Auto-login ulang masih terisi, atau konek ulang kurang dari 1 menit dari login terakhir |
 | Klien tidak bisa membuka IP publik server VPN | Mode Tunnel, **Kecualikan IP publik host VPN** |
+| Cisco Secure Client: "Could not connect to server" atau "Unable to contact", padahal server hidup | Biasanya terjadi saat ocserv baru dinyalakan atau dibuat ulang (setelah `update.sh` atau ganti setelan). Tunggu sekitar 30 detik, lalu **quit app client** (klik kanan ikon tray, Quit) lalu buka lagi. Jika masih gagal: PowerShell Administrator `Restart-Service csc_vpnagent`, hapus lalu tambah ulang entri server. Cek server: `docker ps --filter name=ocserv-saml --format '{{.Status}}'` (status baru beberapa menit berarti baru restart) dan `curl.exe -v https://HOST-VPN:PORT` dari PC |
 
 Catatan teknis per versi ada di [`docs/riwayat-versi.md`](docs/riwayat-versi.md).
 
